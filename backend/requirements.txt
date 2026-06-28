@@ -1,0 +1,15 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+pydantic-settings==2.7.1
+httpx==0.28.1
+python-multipart==0.0.20
+openai==1.59.6
+reportlab==4.2.5
+websockets==14.1
+# Optional: live UI capture for the UX agent. Install the browser with
+# `python -m playwright install chromium`. Strata degrades gracefully if absent.
+playwright==1.49.1
+# dev / test
+pytest==8.3.4
+pytest-asyncio==0.25.2

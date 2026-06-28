@@ -1,0 +1,26 @@
+# Python
+backend/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+backend/.env
+
+# Node
+node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/tsconfig.tsbuildinfo
+
+# Third-party design reference (cloned repo)
+design/awesome-design-md/
+
+# OS / editor
+.DS_Store
+*.log
+
+# Strata working dirs
+/tmp/strata*
+demo-repos/quickcart/quickcart.db
+frontend/shot.mjs
+frontend/diag.mjs
