@@ -1,0 +1,327 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+  * {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-ink text-fg font-sans;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    margin: 0;
+    overflow-x: hidden;
+  }
+  ::selection {
+    background: rgba(255, 255, 255, 0.16);
+  }
+  /* Slim, Linear-style scrollbars */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #232327;
+    border-radius: 8px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #34343a;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@layer components {
+  .eyebrow {
+    @apply inline-flex items-center gap-2 text-[13px] font-medium text-fg-tertiary tracking-wide uppercase;
+  }
+  /* Surfaces are "lit from above" the way Linear's are: a faint vertical
+     gradient over the base fill plus a 1px inset top highlight, so each pane
+     reads as a physical surface catching light rather than a flat swatch. */
+  .card {
+    @apply bg-ink-card border border-line-subtle rounded-card;
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.022), rgba(255, 255, 255, 0));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  }
+  .panel {
+    @apply bg-ink-card border border-line-subtle rounded-card shadow-card;
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.028), rgba(255, 255, 255, 0));
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.05),
+      0 0 0 1px rgba(255, 255, 255, 0.02),
+      0 24px 48px -20px rgba(0, 0, 0, 0.7);
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-btn text-[14px] font-semibold
+           transition-all duration-150 select-none disabled:opacity-40 disabled:cursor-not-allowed;
+  }
+  /* Primary sits above the page: subtle top-down sheen + inset highlight + a
+     soft cast shadow, instead of a flat white rectangle. */
+  .btn-primary {
+    @apply btn text-black px-4 py-2 active:scale-[0.98];
+    background-image: linear-gradient(180deg, #ffffff, #ededed);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      0 1px 2px rgba(0, 0, 0, 0.3),
+      0 6px 16px -6px rgba(0, 0, 0, 0.5);
+  }
+  .btn-primary:hover {
+    background-image: linear-gradient(180deg, #ffffff, #e2e2e2);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      0 1px 2px rgba(0, 0, 0, 0.3),
+      0 8px 22px -6px rgba(0, 0, 0, 0.6);
+  }
+  .btn-ghost {
+    @apply btn text-fg-secondary px-3 py-2 hover:text-fg hover:bg-ink-hover border border-transparent;
+  }
+  .btn-outline {
+    @apply btn text-fg-secondary px-3 py-2 border border-line hover:text-fg hover:border-line-strong hover:bg-ink-hover;
+  }
+  .input {
+    @apply bg-ink-elevated border border-line rounded-btn px-3.5 py-2.5 text-[14px] text-fg
+           placeholder:text-fg-tertiary outline-none focus:border-line-strong
+           transition-[border-color,box-shadow] duration-200;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025);
+  }
+  .input:focus,
+  .input:focus-within {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.04),
+      0 0 0 1px rgba(255, 255, 255, 0.08),
+      0 0 0 4px rgba(255, 255, 255, 0.04),
+      0 8px 28px -12px rgba(0, 0, 0, 0.7);
+  }
+  .hairline {
+    @apply border-line-subtle;
+  }
+  .mono {
+    @apply font-mono text-[13px];
+  }
+  .grad-fade {
+    -webkit-mask-image: linear-gradient(to bottom, black 70%, transparent);
+    mask-image: linear-gradient(to bottom, black 70%, transparent);
+  }
+  /* Spec-sheet micro caption — the small mono label in the top-left of
+     each diagram plate in the design refs. Reused anywhere a figure or
+     panel wants that drafting-table annotation. */
+  .fig-label {
+    @apply font-mono text-[11px] tracking-[0.22em] uppercase text-fg-faint select-none;
+  }
+  /* A card that emerges from the page rather than sitting on it: the fill
+     ramps from a faintly lit top down to the exact page background at the
+     bottom, and the hairline border (drawn as a masked ring) fades out in
+     step — so the lower edge dissolves into #0A0A0A with no seam. */
+  .fade-card {
+    position: relative;
+    border-radius: theme(borderRadius.card);
+    background: linear-gradient(180deg, #141416 0%, #101012 46%, #0a0a0a 100%);
+    transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), background 0.18s ease;
+  }
+  .fade-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    /* border colour fades to transparent toward the bottom so the outline
+       disappears exactly where the fill reaches the background */
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.12),
+      rgba(255, 255, 255, 0.05) 42%,
+      rgba(255, 255, 255, 0) 88%
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+    transition: background 0.18s ease;
+  }
+  .fade-card:hover {
+    background: linear-gradient(180deg, #18181b 0%, #121214 46%, #0a0a0a 100%);
+    transform: translateY(-2px);
+  }
+  .fade-card:hover::before {
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.2),
+      rgba(255, 255, 255, 0.08) 42%,
+      rgba(255, 255, 255, 0) 88%
+    );
+  }
+  /* A tall content sheet: lit at the very top, then dissolving into the page
+     over a fixed pixel distance — so however long the content runs, it has no
+     visible bottom edge and the lower sections sit directly on the page. Both
+     the fill and the hairline border fade out together. */
+  .sheet {
+    position: relative;
+    border-radius: theme(borderRadius.card);
+    background: linear-gradient(180deg, #141417 0px, #101013 300px, #0a0a0a 640px);
+  }
+  .sheet::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.11) 0px,
+      rgba(255, 255, 255, 0.045) 280px,
+      rgba(255, 255, 255, 0) 600px
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+  /* Display headings get a subtle top-to-bottom sheen (bright white fading to
+     ~70% near the baseline), the way Linear's large type catches light. */
+  .text-display {
+    background: linear-gradient(180deg, #ffffff 0%, rgba(255, 255, 255, 0.74) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .glass {
+    background: rgba(10, 10, 10, 0.72);
+    backdrop-filter: blur(14px) saturate(140%);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+  }
+  .bg-grid {
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+    background-size: 44px 44px;
+  }
+  .bg-dots {
+    background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+    background-size: 22px 22px;
+  }
+  /* Subtle film grain — Linear-style texture that keeps flat dark surfaces from feeling dead. */
+  .grain {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    opacity: 0.022;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  /* Soft radial accent glow placed behind key sections. */
+  .glow-violet {
+    background: radial-gradient(60% 50% at 50% 0%, rgba(110, 86, 207, 0.14), transparent 70%);
+  }
+  /* Layered ambient aurora — Linear's signature: several offset, low-opacity
+     color fields (violet core, cool blue + teal flanks) that read as one soft
+     wash rather than a single flat glow. */
+  .glow-aurora {
+    background:
+      radial-gradient(42% 56% at 50% -4%, rgba(120, 92, 230, 0.18), transparent 68%),
+      radial-gradient(30% 42% at 80% 4%, rgba(58, 130, 246, 0.11), transparent 70%),
+      radial-gradient(32% 44% at 17% 8%, rgba(125, 207, 255, 0.08), transparent 72%);
+  }
+  /* Card lift on hover — a small rise + deepened shadow, used on interactive panels. */
+  .lift {
+    transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 0.18s ease;
+  }
+  .lift:hover {
+    transform: translateY(-2px);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      0 0 0 1px rgba(255, 255, 255, 0.03),
+      0 20px 40px -16px rgba(0, 0, 0, 0.8);
+  }
+  .glow-soft {
+    background: radial-gradient(50% 60% at 50% 40%, rgba(255, 255, 255, 0.05), transparent 75%);
+  }
+  .shimmer {
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* ── React Flow dark theme ─────────────────────────────────────────────────
+     The library ships a light default; pin everything to the ink palette so the
+     canvas reads as part of the app, not a bolted-on widget. */
+  .strata-flow.react-flow {
+    background: transparent;
+    --xy-edge-stroke-default: #2e2e34;
+    --xy-edge-stroke-selected-default: #6e6e78;
+    --xy-node-border-default: transparent;
+    --xy-node-background-color-default: transparent;
+    --xy-attribution-background-color-default: transparent;
+  }
+  .strata-flow .react-flow__node {
+    font-family: inherit;
+    cursor: grab;
+  }
+  .strata-flow .react-flow__node:active {
+    cursor: grabbing;
+  }
+  .strata-flow .react-flow__node.dragging {
+    z-index: 20 !important;
+  }
+  /* custom nodes own their look — kill RF's default focus/selected chrome */
+  .strata-flow .react-flow__node:focus,
+  .strata-flow .react-flow__node:focus-visible {
+    outline: none;
+  }
+  .strata-flow .react-flow__node-module.selected {
+    box-shadow: none;
+  }
+  .strata-flow .react-flow__handle {
+    border: 0;
+    min-width: 0;
+    min-height: 0;
+  }
+  .strata-flow .react-flow__minimap-mask {
+    fill: rgba(10, 10, 10, 0.6);
+  }
+  .strata-flow .react-flow__minimap {
+    background: theme(colors.ink.surface);
+  }
+  .strata-flow .react-flow__attribution {
+    display: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .strata-flow .react-flow__edge.animated path {
+      animation: none;
+    }
+  }
+  .shimmer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+    animation: shimmer 1.6s infinite;
+  }
+}
