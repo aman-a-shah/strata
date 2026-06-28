@@ -1,0 +1,114 @@
+/* SlopShop styles — intentionally rough: low contrast, generic gradient,
+   inconsistent spacing, default-ish buttons. The kind of UI a model spits out
+   in one shot and nobody cleaned up. */
+
+* {
+  box-sizing: border-box;
+  font-family: Arial, sans-serif;
+}
+
+body {
+  margin: 0;
+  /* stock purple→blue AI-template gradient */
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: #c8c8d0; /* low-contrast grey on a busy gradient */
+}
+
+.navbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 40px;
+}
+
+.logo {
+  font-size: 22px;
+  font-weight: bold;
+  color: #ffffff;
+}
+
+.navbar nav a {
+  color: #d0d0d8;
+  margin-left: 18px;
+  text-decoration: none;
+  font-size: 14px;
+}
+
+.hero {
+  text-align: center;
+  padding: 60px 20px 30px; /* uneven vs. the other sections */
+}
+
+.hero h1 {
+  font-size: 40px;
+  color: #ffffff;
+  margin-bottom: 12px;
+}
+
+.subtitle {
+  max-width: 540px;
+  margin: 0 auto 26px;
+  font-size: 15px;
+  color: #bcbcc6; /* fails contrast */
+  line-height: 1.4;
+}
+
+.cta {
+  background: #5a67d8;
+  color: #e8e8ee;
+  border: none;
+  padding: 10px 22px;
+  font-size: 15px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.cta.secondary {
+  background: #444;
+}
+
+.features {
+  display: flex;
+  gap: 16px;
+  padding: 24px 40px 50px;
+  justify-content: center;
+}
+
+.feature-card {
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  padding: 18px;
+  width: 240px;
+  /* cards drift out of alignment because heights aren't fixed */
+}
+
+.feature-card .icon {
+  font-size: 30px;
+  margin-bottom: 6px;
+}
+
+.feature-card h3 {
+  color: #ffffff;
+  margin: 4px 0;
+}
+
+.feature-card p {
+  font-size: 13px;
+  color: #b4b4be;
+}
+
+.cta-band {
+  text-align: center;
+  padding: 44px 20px;
+}
+
+.cta-band h2 {
+  color: #ffffff;
+}
+
+footer {
+  text-align: center;
+  padding: 18px;
+  font-size: 12px;
+  color: #a8a8b2;
+}
