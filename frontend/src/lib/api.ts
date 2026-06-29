@@ -152,6 +152,8 @@ export async function openPullRequest(reportId: string): Promise<string> {
   return data.url as string;
 }
 
+export type ApplyMode = "write" | "commit" | "pr";
+
 export interface ApplyLocalResult {
   path: string;
   branch: string | null;
@@ -160,14 +162,31 @@ export interface ApplyLocalResult {
   in_place: boolean;
   base_branch: string | null;
   files: string[];
+  // ship status (present for commit / pr modes)
+  committed: boolean;
+  commit_sha: string | null;
+  pushed: boolean;
+  remote_url: string | null;
+  push_error: string | null;
+  pr_url: string | null;
+  compare_url: string | null;
+  pr_error: string | null;
 }
 
-/** Write the verified fixes to a reviewable local git checkout (new branch,
- * uncommitted changes). Throws with a helpful message on failure. */
-export async function applyLocal(reportId: string): Promise<ApplyLocalResult> {
+/** Materialize the verified fixes into a real git checkout.
+ *  - "write"  → uncommitted changes on a new branch (review-only)
+ *  - "commit" → write + a real local commit (default)
+ *  - "pr"     → write + commit + push + open a PR on the actual repo
+ * Throws with a helpful message on failure. */
+export async function applyLocal(
+  reportId: string,
+  mode: ApplyMode = "commit",
+): Promise<ApplyLocalResult> {
   const r = await fetch(`${API}/report/${reportId}/apply-local`, {
     method: "POST",
     credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode }),
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.detail || "Could not write fixes to a local copy.");

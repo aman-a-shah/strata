@@ -26,6 +26,11 @@ class GitHubError(RuntimeError):
 def parse_github_url(url: str) -> tuple[str, str, str | None]:
     """Return (owner, repo, ref|None). Accepts many URL shapes and ``owner/repo``."""
     url = url.strip()
+    # Normalize SSH/scp-style remotes (git@github.com:owner/repo.git) to https form.
+    if url.startswith("git@github.com:"):
+        url = "https://github.com/" + url[len("git@github.com:"):]
+    elif url.startswith("ssh://git@github.com/"):
+        url = "https://github.com/" + url[len("ssh://git@github.com/"):]
     m = _GITHUB_RE.match(url)
     if m:
         owner, repo, ref = m.group(1), m.group(2), m.group(3)
@@ -131,6 +136,40 @@ async def create_pull_request(
         if pr.status_code not in (200, 201):
             raise GitHubError(f"Could not open the pull request ({pr.status_code}).")
         return pr.json().get("html_url", f"https://github.com/{owner}/{repo}/pulls")
+
+
+async def open_pr_for_branch(
+    token: str, owner: str, repo: str, head: str, *, title: str, body: str, base: str | None = None,
+) -> str:
+    """Open a PR for a branch that has ALREADY been pushed to the remote.
+
+    Used by the local-git ship path (clone/branch → commit → push → here), as
+    opposed to ``create_pull_request`` which commits via the contents API. If a
+    PR for this branch already exists, returns it instead of erroring.
+    """
+    if not token:
+        raise GitHubError("Sign in with GitHub to open a pull request.")
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "User-Agent": "strata"}
+    async with httpx.AsyncClient(headers=headers, timeout=30.0) as client:
+        if not base:
+            base = await _resolve_default_branch(client, owner, repo)
+        pr = await client.post(
+            f"https://api.github.com/repos/{owner}/{repo}/pulls",
+            json={"title": title, "head": head, "base": base, "body": body},
+        )
+        if pr.status_code in (200, 201):
+            return pr.json().get("html_url", f"https://github.com/{owner}/{repo}/pulls")
+        # 422 commonly means "a PR already exists for these commits" → surface it.
+        if pr.status_code == 422:
+            existing = await client.get(
+                f"https://api.github.com/repos/{owner}/{repo}/pulls",
+                params={"head": f"{owner}:{head}", "state": "open"},
+            )
+            if existing.status_code == 200 and existing.json():
+                return existing.json()[0].get("html_url", f"https://github.com/{owner}/{repo}/pulls")
+            detail = (pr.json().get("errors") or [{}])[0].get("message") if pr.headers.get("content-type", "").startswith("application/json") else None
+            raise GitHubError(detail or "GitHub rejected the pull request (nothing to compare, or it already exists).")
+        raise GitHubError(f"Could not open the pull request ({pr.status_code}).")
 
 
 async def exchange_code_for_token(code: str, *, client_id: str, client_secret: str, redirect_uri: str) -> str:
