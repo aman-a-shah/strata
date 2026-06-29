@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
@@ -6,8 +6,10 @@ import {
   ChevronDown,
   Copy,
   Download,
+  ExternalLink,
   FolderGit2,
   GitBranch,
+  GitCommitHorizontal,
   GitPullRequest,
   Loader2,
   ShieldCheck,
@@ -17,7 +19,7 @@ import {
 } from "lucide-react";
 import type { Fix, FixStatus } from "../lib/types";
 import { useStore } from "../lib/store";
-import { patchUrl, openPullRequest, applyLocal, type ApplyLocalResult } from "../lib/api";
+import { patchUrl, applyLocal, type ApplyLocalResult, type ApplyMode } from "../lib/api";
 import { gradeColor } from "../lib/format";
 import { EmptyState, useCountUp } from "./primitives";
 import DiffView from "./DiffView";
@@ -332,7 +334,8 @@ export default function FixView() {
             </p>
           </div>
 
-          {/* delivery row */}
+          {/* delivery row — ship the fixes for real: commit locally, or go all
+              the way to a pushed branch + open PR on the actual repo. */}
           <div className="flex flex-wrap items-center gap-3 px-6 py-4 border-t border-line-subtle bg-ink-elevated">
             {reportId && fixResult.patch_available && (
               <a href={patchUrl(reportId)} download className="btn-outline text-[13px]">
@@ -340,8 +343,29 @@ export default function FixView() {
                 Download patch
               </a>
             )}
-            {reportId && <ApplyLocalButton reportId={reportId} onApplied={setApplyResult} />}
-            {reportId && <OpenPrButton reportId={reportId} />}
+            {reportId && (
+              <ShipButton
+                reportId={reportId}
+                mode="commit"
+                idle="Commit locally"
+                working="Committing…"
+                done="Committed ✓"
+                icon={<GitCommitHorizontal size={14} />}
+                onApplied={setApplyResult}
+              />
+            )}
+            {reportId && (
+              <ShipButton
+                reportId={reportId}
+                mode="pr"
+                idle="Commit, push & open PR"
+                working="Shipping…"
+                done="PR opened ✓"
+                icon={<GitPullRequest size={14} />}
+                primary
+                onApplied={setApplyResult}
+              />
+            )}
             <span className="ml-auto text-[12px] font-mono text-fg-faint tabular-nums">
               {fixResult.applied} applied · {fixResult.failed} failed
             </span>
@@ -378,12 +402,24 @@ function Metric({ value, label, color }: { value: number; label: string; color: 
   );
 }
 
-/* ----- Apply to a reviewable local git checkout (new branch, uncommitted) ----- */
-function ApplyLocalButton({
+/* ----- Ship the fixes for real: commit locally, or commit+push+open PR ----- */
+function ShipButton({
   reportId,
+  mode,
+  idle,
+  working,
+  done,
+  icon,
+  primary = false,
   onApplied,
 }: {
   reportId: string;
+  mode: ApplyMode;
+  idle: string;
+  working: string;
+  done: string;
+  icon: ReactNode;
+  primary?: boolean;
   onApplied: (res: ApplyLocalResult) => void;
 }) {
   const [status, setStatus] = useState<"idle" | "working" | "done" | "error">("idle");
@@ -393,22 +429,30 @@ function ApplyLocalButton({
     setStatus("working");
     setErr(null);
     try {
-      onApplied(await applyLocal(reportId));
-      setStatus("done");
+      const res = await applyLocal(reportId, mode);
+      onApplied(res);
+      // For the PR flow, treat a missing PR + missing compare link as a soft error.
+      if (mode === "pr" && !res.pr_url && !res.compare_url && res.pr_error) {
+        setErr(res.pr_error);
+        setStatus("error");
+      } else {
+        setStatus("done");
+      }
     } catch (e: any) {
-      setErr(e?.message || "Could not write fixes to a local copy.");
+      setErr(e?.message || "Could not ship the fixes.");
       setStatus("error");
     }
   };
 
+  const cls = primary ? "btn-primary text-[13px]" : "btn-outline text-[13px]";
   return (
     <div className="relative group">
-      <button onClick={go} disabled={status === "working"} className="btn-outline text-[13px]">
-        {status === "working" ? <Loader2 size={14} className="animate-spin" /> : <FolderGit2 size={14} />}
-        {status === "working" ? "Writing…" : status === "done" ? "Applied locally ✓" : "Apply to local copy"}
+      <button onClick={go} disabled={status === "working"} className={cls}>
+        {status === "working" ? <Loader2 size={14} className="animate-spin" /> : icon}
+        {status === "working" ? working : status === "done" ? done : idle}
       </button>
       {err && (
-        <span className="absolute left-0 top-full mt-2 max-w-[280px] rounded-lg bg-ink-elevated border border-line px-2.5 py-1.5 text-[11px] text-sev-critical z-10">
+        <span className="absolute left-0 top-full mt-2 max-w-[300px] rounded-lg bg-ink-elevated border border-line px-2.5 py-1.5 text-[11px] text-sev-critical z-10">
           {err}
         </span>
       )}
@@ -416,18 +460,64 @@ function ApplyLocalButton({
   );
 }
 
-/* ----- Where the fixes landed on disk + how to review / commit / push ----- */
+/* ----- What Strata actually did on disk / on GitHub, step by step ----- */
+type StepState = "done" | "todo" | "skip" | "error";
+
+function Step({
+  state,
+  title,
+  detail,
+}: {
+  state: StepState;
+  title: ReactNode;
+  detail?: ReactNode;
+}) {
+  const color = state === "done" ? GREEN : state === "error" ? RED : state === "skip" ? NEUTRAL : BLUE;
+  return (
+    <div className="flex items-start gap-2.5">
+      <span
+        className="mt-[2px] flex items-center justify-center w-[18px] h-[18px] rounded-full shrink-0"
+        style={{ background: `${color}1A`, border: `1px solid ${color}40` }}
+      >
+        {state === "done" && <Check size={11} style={{ color }} />}
+        {state === "error" && <X size={11} style={{ color }} />}
+        {(state === "todo" || state === "skip") && (
+          <span className="w-1.5 h-1.5 rounded-full" style={{ background: color }} />
+        )}
+      </span>
+      <div className="min-w-0">
+        <div className="text-[12.5px] font-medium text-fg leading-snug">{title}</div>
+        {detail && <div className="text-[11.5px] text-fg-tertiary leading-relaxed mt-0.5">{detail}</div>}
+      </div>
+    </div>
+  );
+}
+
 function LocalResultCard({ res }: { res: ApplyLocalResult }) {
-  const cd = `cd ${res.path}`;
-  const commands =
-    res.vcs === "git"
-      ? [
-          cd,
-          "git diff",
-          'git commit -am "Apply Strata fixes"',
-          ...(res.has_remote && res.branch ? [`git push -u origin ${res.branch}`] : []),
-        ]
-      : [cd];
+  // Headline reflects how far down the loop we got.
+  const headline = res.pr_url
+    ? "Pull request opened"
+    : res.pushed
+    ? "Pushed to GitHub"
+    : res.committed
+    ? "Committed locally"
+    : res.vcs === "git"
+    ? "Fixes written to a branch"
+    : "Fixes written";
+
+  // Any commands the user still needs to run by hand.
+  const manual: string[] = [];
+  if (res.vcs === "git") {
+    if (!res.committed) {
+      manual.push(`cd ${res.path}`, 'git commit -am "Apply Strata fixes"');
+    }
+    if (res.committed && !res.pushed && res.has_remote && res.branch) {
+      if (!manual.length) manual.push(`cd ${res.path}`);
+      manual.push(`git push -u origin ${res.branch}`);
+    }
+  } else {
+    manual.push(`cd ${res.path}`);
+  }
 
   return (
     <motion.div
@@ -436,11 +526,9 @@ function LocalResultCard({ res }: { res: ApplyLocalResult }) {
       transition={{ duration: 0.35 }}
       className="border-t border-line-subtle px-6 py-5 bg-ink-card/40"
     >
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex items-center gap-2 mb-4">
         <FolderGit2 size={15} style={{ color: GREEN }} />
-        <span className="text-[13.5px] font-semibold text-fg">
-          {res.in_place ? "Fixes written to your repo" : "Reviewable copy ready"}
-        </span>
+        <span className="text-[13.5px] font-semibold text-fg">{headline}</span>
         {res.branch && (
           <span
             className="inline-flex items-center gap-1 rounded-pill px-2 py-[2px] text-[11px] font-mono"
@@ -449,44 +537,125 @@ function LocalResultCard({ res }: { res: ApplyLocalResult }) {
             <GitBranch size={10} /> {res.branch}
           </span>
         )}
-      </div>
-
-      <p className="text-[12.5px] text-fg-secondary leading-relaxed mb-3">
-        {res.vcs === "git" ? (
-          <>
-            {res.files.length} file{res.files.length === 1 ? "" : "s"} patched as{" "}
-            <span className="text-fg font-medium">uncommitted changes</span> on a new branch
-            {res.in_place ? " in your repo" : " in a local clone"}
-            {res.base_branch ? <> (cut from <span className="font-mono">{res.base_branch}</span>)</> : null}. Review the
-            diff, then commit &amp; push if you like it.
-            {!res.has_remote && !res.in_place && (
-              <> This copy has no remote — add one to push, or just keep it as a local reference.</>
-            )}
-          </>
-        ) : (
-          <>
-            {res.files.length} file{res.files.length === 1 ? "" : "s"} written to a folder that isn&apos;t a git repo —
-            review the changes in your editor.
-          </>
+        {res.pr_url && (
+          <a
+            href={res.pr_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="ml-auto inline-flex items-center gap-1.5 rounded-pill px-2.5 py-[3px] text-[11.5px] font-medium"
+            style={{ color: GREEN, background: `${GREEN}14`, border: `1px solid ${GREEN}40` }}
+          >
+            <GitPullRequest size={12} /> View PR <ExternalLink size={11} />
+          </a>
         )}
-      </p>
-
-      <div className="rounded-lg border border-line-subtle bg-ink-elevated overflow-hidden">
-        <div className="flex items-center justify-between px-3 h-8 border-b border-line-subtle">
-          <span className="font-mono text-[10.5px] tracking-wide uppercase text-fg-faint">review &amp; ship</span>
-          <CopyButton text={commands.join("\n")} />
-        </div>
-        <pre className="px-3.5 py-3 text-[12px] font-mono leading-relaxed text-fg-secondary overflow-x-auto">
-          {commands.map((c, i) => (
-            <div key={i}>
-              <span className="text-fg-faint select-none">$ </span>
-              {c}
-            </div>
-          ))}
-        </pre>
       </div>
 
-      <details className="mt-2.5">
+      {/* the engineer loop, step by step */}
+      <div className="space-y-2.5 mb-4">
+        <Step
+          state="done"
+          title={
+            <>
+              Wrote {res.files.length} file{res.files.length === 1 ? "" : "s"}{" "}
+              {res.in_place ? "into your repo" : res.vcs === "git" ? "into a local checkout" : "to a folder"}
+            </>
+          }
+          detail={
+            <span className="font-mono text-fg-faint truncate block">{res.path}</span>
+          }
+        />
+
+        {res.vcs === "git" && (
+          <Step
+            state={res.committed ? "done" : "todo"}
+            title={res.committed ? "Committed locally" : "Commit pending"}
+            detail={
+              res.committed ? (
+                <>
+                  <span className="font-mono">{res.commit_sha}</span> on{" "}
+                  <span className="font-mono">{res.branch}</span>
+                  {res.base_branch ? (
+                    <> (cut from <span className="font-mono">{res.base_branch}</span>)</>
+                  ) : null}
+                </>
+              ) : (
+                "Run the commit below to record these changes."
+              )
+            }
+          />
+        )}
+
+        {res.vcs === "git" && res.committed && (
+          <Step
+            state={res.pushed ? "done" : res.has_remote ? "todo" : "skip"}
+            title={
+              res.pushed ? (
+                <>Pushed to {res.remote_url ? remoteLabel(res.remote_url) : "origin"}</>
+              ) : res.has_remote ? (
+                "Push pending"
+              ) : (
+                "No remote — push skipped"
+              )
+            }
+            detail={
+              res.push_error && !res.pushed
+                ? res.push_error
+                : res.pushed
+                ? `origin/${res.branch}`
+                : !res.has_remote
+                ? "This checkout has no remote. Add one to push, or keep it as a local reference."
+                : undefined
+            }
+          />
+        )}
+
+        {res.vcs === "git" && res.committed && (res.pr_url || res.pr_error || res.compare_url) && (
+          <Step
+            state={res.pr_url ? "done" : res.compare_url ? "todo" : "error"}
+            title={
+              res.pr_url ? (
+                <>
+                  Opened pull request —{" "}
+                  <a href={res.pr_url} target="_blank" rel="noopener noreferrer" className="underline" style={{ color: GREEN }}>
+                    {res.pr_url.replace("https://github.com/", "")}
+                  </a>
+                </>
+              ) : res.compare_url ? (
+                <>
+                  Branch is up — open the PR:{" "}
+                  <a href={res.compare_url} target="_blank" rel="noopener noreferrer" className="underline" style={{ color: BLUE }}>
+                    compare on GitHub ↗
+                  </a>
+                </>
+              ) : (
+                "Could not open the pull request"
+              )
+            }
+            detail={!res.pr_url && res.pr_error ? res.pr_error : undefined}
+          />
+        )}
+      </div>
+
+      {manual.length > 0 && (
+        <div className="rounded-lg border border-line-subtle bg-ink-elevated overflow-hidden">
+          <div className="flex items-center justify-between px-3 h-8 border-b border-line-subtle">
+            <span className="font-mono text-[10.5px] tracking-wide uppercase text-fg-faint">
+              {res.vcs === "git" ? "finish by hand" : "open it"}
+            </span>
+            <CopyButton text={manual.join("\n")} />
+          </div>
+          <pre className="px-3.5 py-3 text-[12px] font-mono leading-relaxed text-fg-secondary overflow-x-auto">
+            {manual.map((c, i) => (
+              <div key={i}>
+                <span className="text-fg-faint select-none">$ </span>
+                {c}
+              </div>
+            ))}
+          </pre>
+        </div>
+      )}
+
+      <details className="mt-3">
         <summary className="text-[11.5px] text-fg-tertiary cursor-pointer hover:text-fg-secondary">
           {res.files.length} changed file{res.files.length === 1 ? "" : "s"}
         </summary>
@@ -500,6 +669,12 @@ function LocalResultCard({ res }: { res: ApplyLocalResult }) {
       </details>
     </motion.div>
   );
+}
+
+/** "owner/repo" from a remote URL, for a compact "pushed to …" label. */
+function remoteLabel(url: string): string {
+  const m = url.match(/github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?$/);
+  return m ? m[1] : "origin";
 }
 
 function CopyButton({ text }: { text: string }) {
@@ -519,40 +694,3 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-/* ----- Open-PR action (works when signed in + a GitHub-sourced repo) ----- */
-function OpenPrButton({ reportId }: { reportId: string }) {
-  const [status, setStatus] = useState<"idle" | "opening" | "done" | "error">("idle");
-  const [url, setUrl] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-
-  const go = async () => {
-    setStatus("opening");
-    setErr(null);
-    try {
-      const u = await openPullRequest(reportId);
-      setUrl(u);
-      setStatus("done");
-      window.open(u, "_blank", "noopener");
-    } catch (e: any) {
-      setErr(e?.message || "Could not open a pull request.");
-      setStatus("error");
-    }
-  };
-
-  if (status === "done" && url) {
-    return (
-      <a href={url} target="_blank" rel="noopener noreferrer" className="btn-outline text-[13px]">
-        <GitPullRequest size={14} /> PR opened ↗
-      </a>
-    );
-  }
-  return (
-    <div className="relative group">
-      <button onClick={go} disabled={status === "opening"} className="btn-outline text-[13px]">
-        <GitPullRequest size={14} />
-        {status === "opening" ? "Opening PR…" : "Open PR"}
-      </button>
-      {err && <span className="absolute left-0 top-full mt-2 whitespace-nowrap rounded-lg bg-ink-elevated border border-line px-2.5 py-1.5 text-[11px] text-sev-critical z-10">{err}</span>}
-    </div>
-  );
-}
