@@ -15,6 +15,9 @@ frontend/tsconfig.tsbuildinfo
 # Third-party design reference (cloned repo)
 design/awesome-design-md/
 
+# Video / motion reel — reference clips, remotion project, renders, thumbs
+video/
+
 # OS / editor
 .DS_Store
 *.log
