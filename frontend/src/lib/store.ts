@@ -415,6 +415,11 @@ function handleEvent(
         reportId: report.id,
         finishedAt: performance.now(),
       });
+      // Auto-fix: as soon as the swarm finishes, kick off the fix+re-verify run
+      // so the Fix tab already shows fixes — no extra click required.
+      if (report.findings?.some((f: Finding) => f.file && f.line_start != null && f.verified !== false)) {
+        get().runFix();
+      }
       break;
     }
     case "error":

@@ -67,6 +67,18 @@ async def _ingest(spec: dict, *, token: str = "") -> tuple[RepoBundle, str, str 
         bundle = await asyncio.to_thread(walk_repository, root, name=name, **limits)
         return bundle, "github", url
 
+    if source == "local":
+        if not settings.allow_local_source:
+            raise ValueError("Analyzing a local folder is disabled on this server.")
+        raw = (spec.get("path") or "").strip()
+        if not raw:
+            raise ValueError("A local folder path is required.")
+        path = os.path.abspath(os.path.expanduser(raw))
+        if not os.path.isdir(path):
+            raise ValueError(f"Not a directory: {raw}")
+        bundle = await asyncio.to_thread(walk_repository, path, name=os.path.basename(path), **limits)
+        return bundle, "local", path
+
     if source == "upload":
         upload = store.uploads.get(spec.get("upload_id", ""))
         if upload is None:
@@ -254,6 +266,42 @@ async def report_pr(report_id: str, request: Request):
     except GitHubError as exc:
         raise HTTPException(400, str(exc))
     return {"url": url}
+
+
+@app.post("/api/report/{report_id}/apply-local")
+async def report_apply_local(report_id: str, request: Request):
+    """Write the verified fixes to a reviewable git checkout as uncommitted
+    changes on a new branch, so the user can ``git diff``, commit and push."""
+    from . import fix_engine, localfix
+
+    r = store.reports.get(report_id)
+    ctx = store.fix_contexts.get(report_id)
+    if r is None or ctx is None:
+        raise HTTPException(404, "Report or fix context not found.")
+
+    if ctx.patched is None:
+        async def _noop(_ev):
+            return None
+        _res, patched = await fix_engine.run_fix(ctx, orchestrator.client, _noop)
+        ctx.patched = patched
+        ctx.patch = fix_engine.make_patch({sf.rel_path: sf.content for sf in ctx.bundle.files}, patched)
+        store.fix_contexts.put(ctx)
+
+    session = store.sessions.get(request.cookies.get(store.SESSION_COOKIE))
+    token = (session.token if session else "") or settings.github_token
+    try:
+        res = await asyncio.to_thread(
+            localfix.materialize,
+            bundle=ctx.bundle, patched=ctx.patched or {}, source=r.meta.source,
+            ref=ctx.url or r.meta.url, token=token, settings=settings, run_id=report_id,
+        )
+    except localfix.LocalApplyError as exc:
+        raise HTTPException(400, str(exc))
+    return {
+        "path": res.path, "branch": res.branch, "vcs": res.vcs,
+        "has_remote": res.has_remote, "in_place": res.in_place,
+        "base_branch": res.base_branch, "files": res.files,
+    }
 
 
 # --------------------------------------------------------------------------- #

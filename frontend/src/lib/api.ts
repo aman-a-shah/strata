@@ -54,6 +54,7 @@ export async function uploadZip(file: File): Promise<{ upload_id: string; name: 
 export type AnalyzeSpec =
   | { source: "demo"; demo_id: string }
   | { source: "github"; url: string }
+  | { source: "local"; path: string }
   | { source: "upload"; upload_id: string };
 
 /** Open a streaming analysis. Returns a handle with a close() method. */
@@ -149,6 +150,28 @@ export async function openPullRequest(reportId: string): Promise<string> {
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.detail || "Could not open a pull request.");
   return data.url as string;
+}
+
+export interface ApplyLocalResult {
+  path: string;
+  branch: string | null;
+  vcs: "git" | "none";
+  has_remote: boolean;
+  in_place: boolean;
+  base_branch: string | null;
+  files: string[];
+}
+
+/** Write the verified fixes to a reviewable local git checkout (new branch,
+ * uncommitted changes). Throws with a helpful message on failure. */
+export async function applyLocal(reportId: string): Promise<ApplyLocalResult> {
+  const r = await fetch(`${API}/report/${reportId}/apply-local`, {
+    method: "POST",
+    credentials: "same-origin",
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || "Could not write fixes to a local copy.");
+  return data as ApplyLocalResult;
 }
 
 export const exportUrls = (reportId: string) => ({

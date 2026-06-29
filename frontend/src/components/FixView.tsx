@@ -4,7 +4,10 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  Copy,
   Download,
+  FolderGit2,
+  GitBranch,
   GitPullRequest,
   Loader2,
   ShieldCheck,
@@ -14,7 +17,7 @@ import {
 } from "lucide-react";
 import type { Fix, FixStatus } from "../lib/types";
 import { useStore } from "../lib/store";
-import { patchUrl, openPullRequest } from "../lib/api";
+import { patchUrl, openPullRequest, applyLocal, type ApplyLocalResult } from "../lib/api";
 import { gradeColor } from "../lib/format";
 import { EmptyState, useCountUp } from "./primitives";
 import DiffView from "./DiffView";
@@ -202,6 +205,7 @@ export default function FixView() {
   const healthDelta = useStore((s) => s.healthDelta);
   const fixPhase = useStore((s) => s.fixPhase);
   const runFix = useStore((s) => s.runFix);
+  const [applyResult, setApplyResult] = useState<ApplyLocalResult | null>(null);
 
   const fixable = findings.filter((f) => f.file && f.line_start != null && f.verified !== false);
 
@@ -336,11 +340,14 @@ export default function FixView() {
                 Download patch
               </a>
             )}
+            {reportId && <ApplyLocalButton reportId={reportId} onApplied={setApplyResult} />}
             {reportId && <OpenPrButton reportId={reportId} />}
             <span className="ml-auto text-[12px] font-mono text-fg-faint tabular-nums">
               {fixResult.applied} applied · {fixResult.failed} failed
             </span>
           </div>
+
+          {applyResult && <LocalResultCard res={applyResult} />}
         </motion.div>
       )}
 
@@ -368,6 +375,147 @@ function Metric({ value, label, color }: { value: number; label: string; color: 
       </span>
       <span className="text-[12px] text-fg-tertiary text-center">{label}</span>
     </div>
+  );
+}
+
+/* ----- Apply to a reviewable local git checkout (new branch, uncommitted) ----- */
+function ApplyLocalButton({
+  reportId,
+  onApplied,
+}: {
+  reportId: string;
+  onApplied: (res: ApplyLocalResult) => void;
+}) {
+  const [status, setStatus] = useState<"idle" | "working" | "done" | "error">("idle");
+  const [err, setErr] = useState<string | null>(null);
+
+  const go = async () => {
+    setStatus("working");
+    setErr(null);
+    try {
+      onApplied(await applyLocal(reportId));
+      setStatus("done");
+    } catch (e: any) {
+      setErr(e?.message || "Could not write fixes to a local copy.");
+      setStatus("error");
+    }
+  };
+
+  return (
+    <div className="relative group">
+      <button onClick={go} disabled={status === "working"} className="btn-outline text-[13px]">
+        {status === "working" ? <Loader2 size={14} className="animate-spin" /> : <FolderGit2 size={14} />}
+        {status === "working" ? "Writing…" : status === "done" ? "Applied locally ✓" : "Apply to local copy"}
+      </button>
+      {err && (
+        <span className="absolute left-0 top-full mt-2 max-w-[280px] rounded-lg bg-ink-elevated border border-line px-2.5 py-1.5 text-[11px] text-sev-critical z-10">
+          {err}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/* ----- Where the fixes landed on disk + how to review / commit / push ----- */
+function LocalResultCard({ res }: { res: ApplyLocalResult }) {
+  const cd = `cd ${res.path}`;
+  const commands =
+    res.vcs === "git"
+      ? [
+          cd,
+          "git diff",
+          'git commit -am "Apply Strata fixes"',
+          ...(res.has_remote && res.branch ? [`git push -u origin ${res.branch}`] : []),
+        ]
+      : [cd];
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35 }}
+      className="border-t border-line-subtle px-6 py-5 bg-ink-card/40"
+    >
+      <div className="flex items-center gap-2 mb-3">
+        <FolderGit2 size={15} style={{ color: GREEN }} />
+        <span className="text-[13.5px] font-semibold text-fg">
+          {res.in_place ? "Fixes written to your repo" : "Reviewable copy ready"}
+        </span>
+        {res.branch && (
+          <span
+            className="inline-flex items-center gap-1 rounded-pill px-2 py-[2px] text-[11px] font-mono"
+            style={{ color: BLUE, background: `${BLUE}14`, border: `1px solid ${BLUE}33` }}
+          >
+            <GitBranch size={10} /> {res.branch}
+          </span>
+        )}
+      </div>
+
+      <p className="text-[12.5px] text-fg-secondary leading-relaxed mb-3">
+        {res.vcs === "git" ? (
+          <>
+            {res.files.length} file{res.files.length === 1 ? "" : "s"} patched as{" "}
+            <span className="text-fg font-medium">uncommitted changes</span> on a new branch
+            {res.in_place ? " in your repo" : " in a local clone"}
+            {res.base_branch ? <> (cut from <span className="font-mono">{res.base_branch}</span>)</> : null}. Review the
+            diff, then commit &amp; push if you like it.
+            {!res.has_remote && !res.in_place && (
+              <> This copy has no remote — add one to push, or just keep it as a local reference.</>
+            )}
+          </>
+        ) : (
+          <>
+            {res.files.length} file{res.files.length === 1 ? "" : "s"} written to a folder that isn&apos;t a git repo —
+            review the changes in your editor.
+          </>
+        )}
+      </p>
+
+      <div className="rounded-lg border border-line-subtle bg-ink-elevated overflow-hidden">
+        <div className="flex items-center justify-between px-3 h-8 border-b border-line-subtle">
+          <span className="font-mono text-[10.5px] tracking-wide uppercase text-fg-faint">review &amp; ship</span>
+          <CopyButton text={commands.join("\n")} />
+        </div>
+        <pre className="px-3.5 py-3 text-[12px] font-mono leading-relaxed text-fg-secondary overflow-x-auto">
+          {commands.map((c, i) => (
+            <div key={i}>
+              <span className="text-fg-faint select-none">$ </span>
+              {c}
+            </div>
+          ))}
+        </pre>
+      </div>
+
+      <details className="mt-2.5">
+        <summary className="text-[11.5px] text-fg-tertiary cursor-pointer hover:text-fg-secondary">
+          {res.files.length} changed file{res.files.length === 1 ? "" : "s"}
+        </summary>
+        <ul className="mt-1.5 space-y-0.5">
+          {res.files.map((f) => (
+            <li key={f} className="font-mono text-[11.5px] text-fg-tertiary truncate">
+              {f}
+            </li>
+          ))}
+        </ul>
+      </details>
+    </motion.div>
+  );
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      onClick={() => {
+        navigator.clipboard?.writeText(text);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1400);
+      }}
+      className="inline-flex items-center gap-1 text-[11px] text-fg-tertiary hover:text-fg transition-colors"
+    >
+      {copied ? <Check size={11} /> : <Copy size={11} />}
+      {copied ? "Copied" : "Copy"}
+    </button>
   );
 }
 

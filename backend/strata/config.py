@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     max_file_bytes: int = 400_000
     github_token: str = ""  # optional fallback; per-user OAuth tokens take priority
     work_dir: str = ""  # defaults to a temp dir when blank
+    # Where "Apply to local copy" materializes a reviewable git checkout for
+    # GitHub/ZIP-sourced runs (local-folder runs write into the repo in place).
+    apply_work_dir: str = "~/.strata/work"
+    # Allow analyzing a path on the server's filesystem (the "local folder"
+    # source). Safe for a locally-run hackathon app; gate it off for hosted use.
+    allow_local_source: bool = True
 
     # --- GitHub OAuth (sign in to analyze private repos) --------------------
     github_client_id: str = ""
