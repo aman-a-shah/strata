@@ -64,6 +64,10 @@ class Settings(BaseSettings):
     force_simulation: bool = False
     # Simulated GPU baseline tokens/sec used for the speed-comparison panel.
     gpu_baseline_tps: float = 95.0
+    # The GPU runs the same agent swarm *in parallel* (just like Cerebras), only
+    # far slower — its wall-clock is this multiple of Cerebras's, not a sequential
+    # sum. Drives the "Nx faster" headline and the GPU swarm's pace in the race.
+    gpu_slowdown: float = 18.0
 
     # --- Interface / UI capture (screenshots → vision UX agent) -------------
     # Master switch for live headless-browser capture (requires Playwright +

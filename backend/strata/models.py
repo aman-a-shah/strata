@@ -331,6 +331,7 @@ class SpeedComparison(BaseModel):
     agent_calls: int = 0
     gpu_baseline_ms: float = 0.0
     gpu_baseline_tps: float = 0.0
+    gpu_measured: bool = False    # True when the GPU baseline is a real measured stream (OpenRouter), not modeled
     speedup: float = 0.0
     engine: Literal["cerebras", "simulation"] = "simulation"
     model: str = "gemma-4-31b"

@@ -248,6 +248,7 @@ export interface SpeedComparison {
   agent_calls: number;
   gpu_baseline_ms: number;
   gpu_baseline_tps: number;
+  gpu_measured: boolean;
   speedup: number;
   engine: "cerebras" | "simulation";
   model: string;

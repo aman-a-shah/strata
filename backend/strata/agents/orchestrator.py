@@ -242,18 +242,22 @@ class Orchestrator:
         )
 
         # --- agent statuses + speed --------------------------------------- #
-        # Make sure the pace-car timing has been emitted before we finish.
+        # Give the GPU pace car a brief grace to land, but NEVER let "Cerebras is
+        # done" wait on the slow GPU — the overview's GPU lane falls back to the
+        # modeled baseline if the measurement hasn't landed yet. By now the swarm
+        # has run for several seconds, so the parallel pace call is normally long
+        # done; we capture its real TTFT/throughput to compute the true speedup.
+        pace = None
         try:
-            await _aio.wait_for(pace_task, timeout=8.0)
+            pace = await _aio.wait_for(_aio.shield(pace_task), timeout=1.5)
         except Exception:  # noqa: BLE001
-            if not pace_task.done():
-                pace_task.cancel()
+            pace = None  # leave it running in the background; do not block completion
 
         all_results = [sup_result] + results + [exp_result]
         statuses = _agent_statuses(all_results)
         concurrent_results = results[:len(wave1)]  # the wave-1 fan-out, run together
         wall_ms = (time.perf_counter() - t_start) * 1000.0
-        speed = self._speed(all_results, concurrent_results, sup_result, wall_ms=wall_ms)
+        speed = self._speed(all_results, concurrent_results, sup_result, wall_ms=wall_ms, pace=pace)
         await emit(WSEvent(type="speed", data=speed.model_dump(mode="json"), ts=time.time()))
 
         plan = _plan_from(captured_plan)
@@ -271,7 +275,7 @@ class Orchestrator:
         await emit(WSEvent(type="handoff", data={
             "from": src.value, "to": dst.value, "label": label}, ts=time.time()))
 
-    def _speed(self, all_results, concurrent_results, sup_result, *, wall_ms) -> SpeedComparison:
+    def _speed(self, all_results, concurrent_results, sup_result, *, wall_ms, pace=None) -> SpeedComparison:
         stats = [r.stats for r in all_results if r.stats.completion_tokens]
         total_tokens = sum(s.completion_tokens for s in stats)
         calls = len(stats)
@@ -291,15 +295,30 @@ class Orchestrator:
         ttft = getattr(sup_result.stats, "ttft_ms", 0.0) or 0.0
         if ttft <= 0.0:
             ttft = 340.0  # Cerebras-typical when not measured (sim)
-        gpu_tps = self.settings.gpu_baseline_tps
-        # Sequential on GPU: sum of (tokens/tps) + ~3s TTFT per call.
-        gpu_ms = (total_tokens / gpu_tps) * 1000.0 + 3000.0 * calls
-        speedup = gpu_ms / inference_ms if inference_ms else 0.0
+        # The GPU runs the same swarm *in parallel*, just far slower — so its
+        # wall-clock is a multiple of Cerebras's parallel inference time, not a
+        # sequential sum. Prefer the *measured* GPU throughput from the pace car
+        # (a real OpenRouter/Gemma stream fired in parallel at the start of the
+        # run): the per-stream tok/s ratio is the honest slowdown. Fall back to
+        # the calibrated model only when no real measurement landed.
+        gpu_measured = bool(
+            pace is not None and not pace.simulated and pace.tokens_per_sec > 0
+        )
+        if gpu_measured:
+            gpu_tps = pace.tokens_per_sec
+            slowdown = cerebras_tps / gpu_tps if cerebras_tps else self.settings.gpu_slowdown
+            slowdown = max(1.0, slowdown)
+        else:
+            gpu_tps = self.settings.gpu_baseline_tps
+            slowdown = self.settings.gpu_slowdown
+        gpu_ms = inference_ms * slowdown
+        speedup = slowdown
         return SpeedComparison(
             cerebras_ms=round(inference_ms, 1),
             cerebras_tps=round(cerebras_tps, 1),
             total_tokens=total_tokens, agent_calls=calls,
-            gpu_baseline_ms=round(gpu_ms, 1), gpu_baseline_tps=gpu_tps,
+            gpu_baseline_ms=round(gpu_ms, 1), gpu_baseline_tps=round(gpu_tps, 1),
+            gpu_measured=gpu_measured,
             speedup=round(speedup, 1), engine=self.engine,  # type: ignore[arg-type]
             model=self.settings.cerebras_model,
             ttft_ms=round(ttft, 1), aggregate_tps=round(aggregate_tps, 1), wall_ms=round(wall_ms, 1),
