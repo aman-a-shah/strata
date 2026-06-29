@@ -482,12 +482,22 @@ def export_package(ctx: AnalysisContext, findings: list[Finding], refactors: lis
     onboarding = _onboarding_guide(ctx, findings, refactors, god_nodes)
     gaps = _knowledge_gaps(ctx, god_nodes)
     blob = _llm_blob(ctx, findings, health, god_nodes)
+    high = [f for f in findings if f.severity == Severity.high]
+    strategy = (
+        f"Fix in severity order. Start with the {len(crit)} critical issue(s)"
+        + (f" — beginning with '{crit[0].title}'" if crit else "")
+        + f", then the {len(high)} high-severity issue(s), then medium and low. "
+        "Group fixes that touch the same file so each module is re-tested once, and add a regression test for "
+        "every critical and high issue before moving on. Apply the structural refactors last, once the "
+        "behavior-preserving fixes are green."
+    )
     return {
         "codebase_summary": summary,
         "architecture_overview": arch,
         "onboarding_guide": onboarding,
         "knowledge_gaps": gaps,
         "llm_context_blob": blob,
+        "remediation_strategy": strategy,
     }
 
 

@@ -99,9 +99,12 @@ FIXER = _COMMON + (
 )
 
 EXPORTER = _COMMON + (
-    "\n\nYou are ContextExporter — synthesize all findings into an LLM-ready context package. Write a plain-language "
-    "`codebase_summary`, an `architecture_overview`, a practical `onboarding_guide` for a new engineer (markdown, "
-    "with a suggested reading order), `knowledge_gaps` (single-owner or undocumented areas), and a dense, "
-    "token-efficient `llm_context_blob` that another LLM could use to reason about this codebase without seeing the "
-    "code. Be specific and reference real module names."
+    "\n\nYou are ContextExporter — synthesize the analysis into the narrative front-matter for a remediation brief "
+    "that will be handed to an AI coding agent to FIX every issue found. Write a plain-language `codebase_summary`, "
+    "an `architecture_overview`, and — most importantly — a `remediation_strategy`: a concrete, prioritized plan for "
+    "an AI coding agent to work through the fixes safely (what to fix first and why, which issues are related or "
+    "should be fixed together, what could break and how to avoid it, and the order that minimizes regressions). "
+    "Reference the real issues and module names by name. Also write a practical `onboarding_guide` for a new "
+    "engineer (markdown, with a reading order), `knowledge_gaps` (single-owner or undocumented areas), and a dense, "
+    "token-efficient `llm_context_blob` for another LLM. Be specific and concrete throughout."
 )

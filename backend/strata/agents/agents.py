@@ -722,26 +722,26 @@ class ExporterAgent(BaseAgent):
         self._health = health
 
     async def _run_llm(self, ctx, client, emit) -> AgentResult:
-        await self._emit_update(emit, AgentState.streaming, "Synthesizing context package…", 0.4)
+        await self._emit_update(emit, AgentState.streaming, "Writing the remediation brief…", 0.4)
         top = sorted(self._all, key=lambda f: f.severity.weight, reverse=True)[:12]
         issue_ctx = "\n".join(f"- [{f.severity.value}] {f.title} @ {f.file}:{f.line_start}" for f in top)
-        user = (f"{ctx.repo_map[:4000]}\n\n## Health: {self._health.overall}/100 ({self._health.grade})\n"
-                f"## Top issues\n{issue_ctx}\n\nSynthesize the LLM-ready context package.")
+        user = (f"{ctx.repo_map[:2200]}\n\n## Health: {self._health.overall}/100 ({self._health.grade})\n"
+                f"## Top issues\n{issue_ctx}\n\nWrite the remediation brief narrative and fix strategy.")
         res = await client.chat_json(system=prompts.EXPORTER, user=user, schema=schemas.EXPORT_SCHEMA,
-                                     schema_name="context")
+                                     schema_name="context", max_tokens=4096)
         if not res.ok:
             return await self._run_sim(ctx, emit)
         return AgentResult(agent=self.name, extra=dict(res.data), stats=res.stats)
 
     async def _run_sim(self, ctx, emit) -> AgentResult:
-        await self._emit_update(emit, AgentState.streaming, "Synthesizing context package…", 0.5)
+        await self._emit_update(emit, AgentState.streaming, "Writing the remediation brief…", 0.5)
         await asyncio.sleep(self._pace(0.6))
         extra = simulate.export_package(ctx, self._all, self._refactors, self._health)
         return AgentResult(agent=self.name, extra=extra,
                            stats=simulate.sim_stats("export" + ctx.meta.name, extra["codebase_summary"]))
 
     def _done_message(self, result):
-        return "Context package ready"
+        return "Remediation brief ready"
 
 
 # --------------------------------------------------------------------------- #

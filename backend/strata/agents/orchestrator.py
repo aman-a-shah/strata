@@ -406,6 +406,7 @@ def _agent_statuses(results: list[AgentResult]) -> list[AgentStatus]:
 
 def _build_context_export(exp_result, ctx, findings, refactors, static, debt_summary, health):
     from ..agents import simulate
+    from ..export.remediation import build_remediation_report
     from ..models import ContextExport, Severity
 
     base = simulate.export_package(ctx, findings, refactors, health)
@@ -427,13 +428,27 @@ def _build_context_export(exp_result, ctx, findings, refactors, static, debt_sum
          "impact": r.impact, "loc_reduction": r.loc_reduction}
         for r in refactors
     ]
+    summary = e.get("codebase_summary") or base["codebase_summary"]
+    architecture = e.get("architecture_overview") or base["architecture_overview"]
+    strategy = e.get("remediation_strategy") or base.get("remediation_strategy", "")
+
+    # The headline Export deliverable: a complete, deterministic remediation brief
+    # for an AI coding agent — every finding becomes an explicit, no-ambiguity task.
+    remediation_report = build_remediation_report(
+        meta=ctx.meta, health=health, findings=findings, refactors=refactors,
+        dependencies=static.dependencies, summary=summary, architecture=architecture,
+        strategy=strategy,
+    )
+
     return ContextExport(
-        codebase_summary=e.get("codebase_summary") or base["codebase_summary"],
-        architecture_overview=e.get("architecture_overview") or base["architecture_overview"],
+        codebase_summary=summary,
+        architecture_overview=architecture,
         critical_issues=crit, debt_heatmap=heatmap, refactor_roadmap=roadmap,
         knowledge_gaps=e.get("knowledge_gaps") or base["knowledge_gaps"],
         onboarding_guide=e.get("onboarding_guide") or base["onboarding_guide"],
         llm_context_blob=e.get("llm_context_blob") or base["llm_context_blob"],
+        remediation_report=remediation_report,
+        remediation_strategy=strategy,
     )
 
 

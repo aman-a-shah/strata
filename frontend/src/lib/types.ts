@@ -202,6 +202,8 @@ export interface ContextExport {
   knowledge_gaps: string[];
   onboarding_guide: string;
   llm_context_blob: string;
+  remediation_report: string;
+  remediation_strategy: string;
 }
 
 export interface LanguageStat {

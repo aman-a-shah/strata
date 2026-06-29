@@ -69,9 +69,12 @@ async def test_report_dimensions_and_context(sim_settings):
 async def test_exports_render(sim_settings):
     bundle = walk_repository(DEMO, name="QuickCart")
     report = await Orchestrator(sim_settings).run("t3", bundle, source="demo")
+    # The Markdown export is the AI-coding-agent remediation brief.
     md = report_to_markdown(report)
-    assert "# Strata Codebase Report" in md
-    assert "Health by dimension" in md
+    assert "# Remediation Brief" in md
+    assert "## Remediation tasks" in md
+    assert "## Completion checklist" in md
+    assert "### TASK 1" in md
     pdf = report_to_pdf(report)
     assert pdf[:4] == b"%PDF"
     assert len(pdf) > 2000

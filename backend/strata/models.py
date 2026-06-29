@@ -276,6 +276,11 @@ class ContextExport(BaseModel):
     knowledge_gaps: list[str] = Field(default_factory=list)
     onboarding_guide: str = ""
     llm_context_blob: str = ""
+    # The Export deliverable: one long, self-contained Markdown remediation brief
+    # to hand to any AI coding agent — explicit, no-ambiguity fix instructions for
+    # every issue found. ``remediation_strategy`` is the LLM-written prioritized plan.
+    remediation_report: str = ""
+    remediation_strategy: str = ""
 
 
 # --------------------------------------------------------------------------- #

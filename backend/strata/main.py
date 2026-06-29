@@ -187,7 +187,8 @@ async def report_blob(report_id: str):
     r = store.reports.get(report_id)
     if r is None:
         raise HTTPException(404, "Report not found")
-    return {"blob": r.context.llm_context_blob}
+    # The Export tab's primary artifact is the AI-agent remediation brief.
+    return {"blob": r.context.remediation_report or r.context.llm_context_blob}
 
 
 @app.get("/api/report/{report_id}/patch")

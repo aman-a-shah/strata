@@ -275,7 +275,7 @@ function AnalysisWorkspace() {
                 (context && meta ? (
                   <ExportPanel reportId={store.reportId || ""} context={context} meta={meta} />
                 ) : (
-                  <SheetSkeleton icon={<Package size={26} />} label="Synthesizing the context package…" />
+                  <SheetSkeleton icon={<Package size={26} />} label="Writing the remediation brief…" />
                 ))}
             </div>
           )}

@@ -268,8 +268,9 @@ EXPORT_SCHEMA: dict[str, Any] = {
         "onboarding_guide": {"type": "string"},
         "knowledge_gaps": {"type": "array", "items": {"type": "string"}},
         "llm_context_blob": {"type": "string"},
+        "remediation_strategy": {"type": "string"},
     },
     "required": ["codebase_summary", "architecture_overview", "onboarding_guide",
-                 "knowledge_gaps", "llm_context_blob"],
+                 "knowledge_gaps", "llm_context_blob", "remediation_strategy"],
     "additionalProperties": False,
 }

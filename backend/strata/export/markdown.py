@@ -10,6 +10,15 @@ _SEV_EMOJI = {
 
 
 def report_to_markdown(report: AnalysisReport) -> str:
+    # The Export deliverable is the comprehensive, AI-coding-agent remediation
+    # brief — explicit fix instructions for every issue. Serve it verbatim so the
+    # Markdown download is exactly what you paste into your coding agent.
+    if report.context and report.context.remediation_report:
+        return report.context.remediation_report
+    return _legacy_report_to_markdown(report)
+
+
+def _legacy_report_to_markdown(report: AnalysisReport) -> str:
     m = report.meta
     h = report.health
     lines: list[str] = []
