@@ -280,10 +280,10 @@ class RefactorAgent(_StreamingAgent):
         finding_ctx = "\n".join(
             f"- [{f.severity.value}] {f.title} @ {f.file}:{f.line_start} :: {f.code_snippet or ''}" for f in top
         )
-        user = (f"## Priority findings\n{finding_ctx}\n\n## Relevant source\n{ctx.hotspot_text[:8000]}\n\n"
+        user = (f"## Priority findings\n{finding_ctx}\n\n## Relevant source\n{ctx.hotspot_text[:3500]}\n\n"
                 "Produce concrete before/after refactors.")
         res = await client.chat_json(system=prompts.REFACTOR, user=user, schema=schemas.REFACTOR_SCHEMA,
-                                     schema_name="refactors")
+                                     schema_name="refactors", max_tokens=2600)
         if not res.ok:
             return await self._run_sim(ctx, emit)
         refactors = []

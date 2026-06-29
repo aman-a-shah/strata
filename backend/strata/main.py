@@ -38,7 +38,55 @@ app.include_router(auth_router)
 # --------------------------------------------------------------------------- #
 # Ingestion routing
 # --------------------------------------------------------------------------- #
+# Fetched-bundle cache. A GitHub analysis downloads + extracts + walks the whole
+# repo before any agent can run — tens of seconds for a large repo. While you
+# iterate on the same repo, that work is identical every time, so we cache the
+# self-contained bundle (file contents live in memory) keyed by repo identity.
+# The first press still pays the download; every press after it is instant.
+_BUNDLE_CACHE: dict[str, tuple[float, RepoBundle, str, str | None]] = {}
+_BUNDLE_TTL = 900.0  # seconds
+
+
+def _bundle_cache_key(spec: dict) -> str | None:
+    """A stable key for cacheable sources (remote fetches). Returns None for
+    sources that are already instant or volatile (local folder, upload)."""
+    source = spec.get("source", "github")
+    if source == "github":
+        url = (spec.get("url") or "").strip().lower().rstrip("/")
+        if url.endswith(".git"):
+            url = url[:-4]
+        return f"github:{url}" if url else None
+    if source == "demo":
+        demo = get_demo(spec.get("demo_id", ""))
+        # Local demos already ingest in milliseconds; only remote demos benefit.
+        return f"demo:{spec.get('demo_id', '')}" if demo and demo.kind == "github" else None
+    return None
+
+
 async def _ingest(spec: dict, *, token: str = "") -> tuple[RepoBundle, str, str | None]:
+    """Resolve a start spec into a RepoBundle, caching remote fetches so repeat
+    analyses of the same repo skip the download + parse entirely."""
+    import hashlib
+    import time as _t
+
+    key = _bundle_cache_key(spec)
+    # Never share a private-repo bundle across users: scope the key to the token.
+    if key and token:
+        key = f"{key}|{hashlib.sha1(token.encode()).hexdigest()[:8]}"
+
+    if key:
+        hit = _BUNDLE_CACHE.get(key)
+        if hit and hit[0] > _t.monotonic():
+            return hit[1], hit[2], hit[3]
+
+    result = await _ingest_uncached(spec, token=token)
+
+    if key:
+        _BUNDLE_CACHE[key] = (_t.monotonic() + _BUNDLE_TTL, *result)
+    return result
+
+
+async def _ingest_uncached(spec: dict, *, token: str = "") -> tuple[RepoBundle, str, str | None]:
     """Resolve a start spec into a RepoBundle. Runs blocking IO off the loop.
 
     ``token`` is the signed-in user's GitHub token (for private repos); it falls

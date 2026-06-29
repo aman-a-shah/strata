@@ -20,8 +20,10 @@ class Settings(BaseSettings):
     cerebras_model: str = "gemma-4-31b"
     # Reasoning effort for agent calls: none | low | medium | high
     cerebras_reasoning_effort: str = "none"
-    # Max output tokens per agent call (hackathon MCL is 32K).
-    cerebras_max_tokens: int = 8000
+    # Max output tokens per agent call. Kept tight on purpose: most agents emit
+    # a few hundred tokens of JSON, and a smaller cap is the single biggest lever
+    # on end-to-end latency (the agents that need more pass an explicit override).
+    cerebras_max_tokens: int = 1600
     cerebras_temperature: float = 0.2
     # Per-call timeout (seconds). Cerebras is fast; keep this tight.
     cerebras_timeout: float = 45.0

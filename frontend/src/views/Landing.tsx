@@ -330,7 +330,7 @@ export function EngineBadge({ engine }: { engine: { engine: string; connected: b
     <div className="flex items-center gap-1.5 text-[12px] font-medium px-2.5 py-1 rounded-pill border border-line-subtle bg-ink-card">
       <span className={`w-1.5 h-1.5 rounded-full ${live ? "bg-ok animate-pulse-ring" : "bg-fg-tertiary"}`} />
       <span className={live ? "text-fg-secondary" : "text-fg-tertiary"}>
-        {live ? "Cerebras · Gemma 4 live" : "Demo engine"}
+        {live ? "Cerebras · Gemma 4 live" : ""}
       </span>
     </div>
   );

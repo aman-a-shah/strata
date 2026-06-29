@@ -43,6 +43,10 @@ class BaseAgent:
     # True when running against real Cerebras — used to drop the artificial
     # streaming delays so the live demo feels as fast as Cerebras actually is.
     live: bool = False
+    # Global multiplier on the simulation's artificial streaming delays. Kept low
+    # so an offline (no-key) run still completes in a few seconds and reads as
+    # "Cerebras-fast" in the demo.
+    sim_pace_scale: float = 0.3
 
     async def run(self, ctx: AnalysisContext, client: CerebrasClient, emit: Emit) -> AgentResult:
         self.live = client.available
@@ -75,8 +79,9 @@ class BaseAgent:
         return f"Done · {n} findings" if n else "Done"
 
     def _pace(self, default: float) -> float:
-        """Artificial streaming delay — collapses to ~0 on live Cerebras."""
-        return 0.0 if self.live else default
+        """Artificial streaming delay — collapses to ~0 on live Cerebras, and is
+        scaled down hard in sim so an offline run is still fast."""
+        return 0.0 if self.live else default * self.sim_pace_scale
 
     # --- helpers ---------------------------------------------------------- #
     async def _emit_update(
