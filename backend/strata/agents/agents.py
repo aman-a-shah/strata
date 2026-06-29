@@ -11,7 +11,7 @@ import hashlib
 import time
 from dataclasses import dataclass
 
-from ..cerebras_client import CallStats, CerebrasClient
+from ..cerebras_client import CerebrasClient
 from ..models import (
     AgentName,
     AgentState,
@@ -21,7 +21,6 @@ from ..models import (
     RefactorSuggestion,
     Severity,
     UIFinding,
-    UIRecording,
     UIRegion,
     UIScreenshot,
     WSEvent,
@@ -344,24 +343,6 @@ def _ui_grade(score: int) -> str:
     return "A" if score >= 90 else "B" if score >= 80 else "C" if score >= 68 else "D" if score >= 52 else "F"
 
 
-def _merge_stats(stats_list: list[CallStats]) -> CallStats:
-    if not stats_list:
-        return CallStats()
-    ct = sum(s.completion_tokens for s in stats_list)
-    pt = sum(s.prompt_tokens for s in stats_list)
-    dur = max((s.duration_ms for s in stats_list), default=0.0)
-    tps = (sum(s.tokens_per_sec * s.completion_tokens for s in stats_list) / ct) if ct else 0.0
-    return CallStats(prompt_tokens=pt, completion_tokens=ct, total_tokens=ct + pt,
-                     duration_ms=dur, tokens_per_sec=round(tps, 1), model=stats_list[0].model)
-
-
-@dataclass
-class _RecordingResult:
-    model: "UIRecording"
-    findings: list
-    stats: object = None
-
-
 @dataclass
 class _SimShot:
     """Stand-in screenshot used when an interface is detected but can't be captured."""
@@ -398,7 +379,7 @@ class UXAgent(BaseAgent):
 
     async def _capture_and_analyze(self, ctx, emit, *, client) -> AgentResult:
         det = self._detection
-        await self._emit_update(emit, AgentState.streaming, "Capturing the interface…", 0.2)
+        await self._emit_update(emit, AgentState.streaming, "Rendering the app in a real browser…", 0.25)
         cap = await self._await_capture()
         shots_raw = list(cap.shots) if cap else []
         method = cap.method if cap else "none"
@@ -411,137 +392,54 @@ class UXAgent(BaseAgent):
                 has_interface=False, capture_method="none", framework=det.framework,
                 summary="No web interface detected in this repository.", notes=notes,
             )
+            await self._emit_ui(emit, report)
             return AgentResult(agent=self.name, extra={"interface": report}, count=0,
                                stats=simulate.sim_stats("ux" + ctx.meta.name, "no interface"))
 
-        # Interface detected but capture failed → simulate a representative frame.
+        # Interface detected but capture failed → one representative simulated frame.
         if not shots_raw:
             method = "simulated"
-            shots_raw = [
-                _SimShot(id="sim-shot-0", label=f"{det.framework or 'App'} · Desktop", viewport="desktop"),
-                _SimShot(id="sim-shot-1", label=f"{det.framework or 'App'} · Mobile", viewport="mobile"),
-            ]
+            shots_raw = [_SimShot(id="sim-shot-0", label=f"{det.framework or 'App'} · Desktop", viewport="desktop")]
 
-        screenshots: list[UIScreenshot] = []
-        all_findings: list[UIFinding] = []
-        stats_list: list[CallStats] = []
-        summaries: list[str] = []
+        # Desktop-only: one full-page screenshot, one vision call. Picking the
+        # primary desktop shot keeps the whole pass to a single Cerebras request.
+        sh = next((s for s in shots_raw if getattr(s, "viewport", "desktop") == "desktop"), shots_raw[0])
+        await self._emit_update(emit, AgentState.streaming, "Scanning the page for issues…", 0.55)
+        shot = UIScreenshot(
+            id=sh.id, label=sh.label, route=getattr(sh, "route", "/"), viewport="desktop",
+            width=getattr(sh, "width", 0), height=getattr(sh, "height", 0),
+            data_uri=getattr(sh, "data_uri", ""),
+        )
+        await self._emit_ui_screenshot(emit, shot)
 
-        for i, sh in enumerate(shots_raw):
-            await self._emit_update(emit, AgentState.streaming, f"Reviewing {sh.label}…", min(0.9, 0.3 + i * 0.18))
-            shot = UIScreenshot(
-                id=sh.id, label=sh.label, route=getattr(sh, "route", "/"),
-                viewport=getattr(sh, "viewport", "desktop"), width=getattr(sh, "width", 0),
-                height=getattr(sh, "height", 0), data_uri=getattr(sh, "data_uri", ""),
-            )
-            await self._emit_ui_screenshot(emit, shot)
+        if client is not None and getattr(sh, "data_uri", ""):
+            findings, summary, stats = await self._analyze_llm(client, sh)
+        else:
+            findings = simulate.ux_findings(ctx.meta.name + method, sh.id, "desktop")
+            summary = ""
+            stats = simulate.sim_stats("ux" + sh.id, " ".join(f.title for f in findings))
 
-            if client is not None and getattr(sh, "data_uri", ""):
-                findings, summary, stats = await self._analyze_llm(client, sh)
-                if stats is not None:
-                    stats_list.append(stats)
-            else:
-                findings = simulate.ux_findings(ctx.meta.name + method, sh.id, getattr(sh, "viewport", "desktop"))
-                summary = ""
-                stats_list.append(simulate.sim_stats("ux" + sh.id, " ".join(f.title for f in findings)))
+        for f in findings:
+            f.screenshot_id = sh.id
+            await self._emit_ui_finding(emit, f)
+            await asyncio.sleep(self._pace(0.04))
+        shot.findings = findings
 
-            for f in findings:
-                f.screenshot_id = sh.id
-                await self._emit_ui_finding(emit, f)
-                await asyncio.sleep(self._pace(0.05))
-            shot.findings = findings
-            screenshots.append(shot)
-            all_findings.extend(findings)
-            if summary:
-                summaries.append(summary)
-
-        # --- VIDEO modality: temporal critique of an interaction recording ---
-        recording = await self._build_recording(ctx, emit, cap, det, client)
-        if recording:
-            all_findings.extend(recording.findings)
-            if recording.stats is not None:
-                stats_list.append(recording.stats)
-
-        score = simulate.interface_score(all_findings)
-        summary_text = summaries[0] if summaries else simulate.interface_summary(det.framework, method, all_findings)
+        score = simulate.interface_score(findings)
+        summary_text = summary or simulate.interface_summary(det.framework, method, findings)
         report = InterfaceReport(
             has_interface=True, framework=det.framework, capture_method=method, served_url=served_url,
             score=score, grade=_ui_grade(score), summary=summary_text,
-            screenshots=screenshots, recording=recording.model if recording else None,
-            finding_count=len(all_findings), notes=notes,
+            screenshots=[shot], recording=None, finding_count=len(findings), notes=notes,
         )
-        stats = _merge_stats(stats_list) if stats_list else simulate.sim_stats("ux" + ctx.meta.name, summary_text)
-        return AgentResult(agent=self.name, extra={"interface": report}, count=len(all_findings), stats=stats)
+        await self._emit_ui(emit, report)
+        return AgentResult(agent=self.name, extra={"interface": report}, count=len(findings),
+                           stats=stats or simulate.sim_stats("ux" + ctx.meta.name, summary_text))
 
-    async def _build_recording(self, ctx, emit, cap, det, client):
-        """Assemble the UIRecording (video modality) and run a temporal critique.
-
-        Returns a small holder with .model (UIRecording), .findings, .stats — or
-        None when there is no interface at all."""
-        frames = list(cap.frames) if cap else []
-        script = list(cap.script) if cap else []
-        rec_id = "recording-0"
-        await self._emit_update(emit, AgentState.streaming, "Reviewing the interaction recording…", 0.92)
-
-        if frames and client is not None:
-            findings, summary, stats = await self._analyze_video_llm(client, frames, script)
-            captured = True
-        elif frames:
-            findings = simulate.video_findings(ctx.meta.name, rec_id)
-            summary = simulate.video_summary(findings)
-            stats = simulate.sim_stats("vid" + ctx.meta.name, summary)
-            captured = True
-        else:
-            # No live frames — synthesize a representative recording so the video
-            # modality is always present when an interface exists.
-            findings = simulate.video_findings(ctx.meta.name + "sim", rec_id)
-            summary = simulate.video_summary(findings)
-            stats = simulate.sim_stats("vid" + ctx.meta.name, summary)
-            captured = False
-
-        for f in findings:
-            f.screenshot_id = rec_id
-            await self._emit_ui_finding(emit, f)
-            await asyncio.sleep(self._pace(0.05))
-
-        rec = UIRecording(
-            id=rec_id, label="Interaction recording", route=(script[0] if script else "/"),
-            script=script or ["load", "scroll", "interact"], frames=frames,
-            fps=2.0, duration_ms=round(cap.record_ms if cap else 0.0, 1),
-            summary=summary, findings=findings, captured=captured,
-        )
-        await emit(WSEvent(type="ui_recording", data=rec.model_dump(mode="json"), ts=time.time()))
-        return _RecordingResult(model=rec, findings=findings, stats=stats)
-
-    async def _analyze_video_llm(self, client: CerebrasClient, frames: list[str], script: list[str]):
-        steps = " → ".join(script) if script else "load → scroll → interact"
-        user = (
-            "These images are SEQUENTIAL keyframes from a short interaction recording of a running web app "
-            f"(the user flow: {steps}). Review the interaction *over time* for temporal problems a single "
-            "screenshot would miss: layout shift / content jumping on load, janky or missing transitions, "
-            "missing hover/active affordances, and broken responsive behavior while scrolling. "
-            "Return findings (region optional, use 0s) and a one-sentence summary of the interaction quality."
-        )
-        res = await client.chat_json(
-            system=prompts.UX, user=user, schema=schemas.UX_SCHEMA, schema_name="ux",
-            images=frames[:5],
-        )
-        if not res.ok:
-            sim = simulate.video_findings("vid", "recording-0")
-            return sim, simulate.video_summary(sim), None
-        findings: list[UIFinding] = []
-        for d in res.data.get("findings", []):
-            findings.append(UIFinding(
-                id=_fid("vid", "recording-0", d.get("title")),
-                title=(d.get("title") or "Interaction issue").strip(),
-                category=d.get("category") or "Polish",
-                severity=_coerce_severity(d.get("severity", "medium")),
-                description=(d.get("description") or "").strip(),
-                suggestion=(d.get("suggestion") or "").strip(),
-                confidence=float(d.get("confidence", 0.8) or 0.8),
-                screenshot_id="recording-0",
-            ))
-        return findings, (res.data.get("summary") or "").strip(), res.stats
+    async def _emit_ui(self, emit, report: InterfaceReport) -> None:
+        """Push the finished report immediately so the Interface tab fills in as
+        soon as the UX agent is done — independent of the rest of the swarm."""
+        await emit(WSEvent(type="ui", data=report.model_dump(mode="json"), ts=time.time()))
 
     async def _analyze_llm(self, client: CerebrasClient, sh):
         user = (

@@ -17,7 +17,6 @@ import { FolderGit2 } from "lucide-react";
 import HeroGraph from "../components/HeroGraph";
 import FigDiagrams from "../components/FigDiagrams";
 import CodeDiff from "../components/CodeDiff";
-import UIReview from "../components/UIReview";
 import AnalyzeBar from "../components/AnalyzeBar";
 import DemoCard from "../components/DemoCard";
 import GitHubAuth from "../components/GitHubAuth";
@@ -244,9 +243,6 @@ export default function Landing({ engine }: { engine: { engine: string; model: s
 
       {/* From finding to patch — side-by-side code diff */}
       <CodeDiff />
-
-      {/* From screenshot to fix — annotated UI review */}
-      <UIReview />
 
       {/* Speed */}
       <section className="max-w-[1180px] mx-auto px-6 md:px-10 py-20 border-t border-line-subtle">

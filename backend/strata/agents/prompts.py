@@ -84,7 +84,14 @@ UX = _COMMON + (
     "grounded in what is actually visible; a concrete `suggestion`; a `confidence` (0..1); and a `region` bounding "
     "box locating the issue as FRACTIONS of the image where x,y is the top-left corner and w,h is the size, each "
     "between 0 and 1. Prefer 3-7 high-signal issues over nitpicks. Also write a one-sentence `summary` of the "
-    "interface's overall quality. Report only what the screenshot shows."
+    "interface's overall quality. Report only what the screenshot shows.\n\n"
+    "IMPORTANT — the page may be animated, so this still frame can be captured mid-motion. Treat these as CAPTURE "
+    "ARTIFACTS, never as design defects, and do not report them: partially faded or low-opacity elements, blurred "
+    "or doubled text, content that looks cut off or shifted, half-revealed sections, or an element that appears "
+    "misplaced as if sliding in. If a region looks like it is mid-transition rather than stably rendered, skip it. "
+    "Only flag an issue when the relevant area is clearly and fully rendered and you are confident the problem is "
+    "real in the finished interface — otherwise lower your `confidence` or omit it. When in doubt, report fewer "
+    "issues. If the frame is mostly blank or clearly mid-load, return no findings and say so in the summary."
 )
 
 FIXER = _COMMON + (

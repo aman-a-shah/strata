@@ -163,19 +163,29 @@ class Orchestrator:
 
         capture_task = _asyncio.create_task(capture_interface(bundle, detection, self.settings, _ux_progress))
 
-        # --- PLANNING: the Supervisor dispatches the swarm ---------------- #
-        supervisor = SupervisorAgent()
-        sup_result = await supervisor.run(ctx, self.client, emit)
+        # The UX agent is browser-bound (render → screenshot → one vision call),
+        # so it must NOT sit inside the wave-1 gather — that would make the fast
+        # Cerebras text agents wait on the slow capture. Run it as its own task
+        # that overlaps the entire swarm; it emits its own `ui` event the moment
+        # it finishes, and we fold its result into the report at the very end.
+        ux_task = _asyncio.create_task(UXAgent(detection, capture_task).run(ctx, self.client, emit))
+
+        # --- PLANNING + WAVE 1 (concurrent) ------------------------------- #
+        # The specialists don't read the Supervisor's plan, so running the
+        # Supervisor as its own sequential round just burns a full network
+        # round-trip (~0.8s). Instead we dispatch immediately and let the
+        # Supervisor plan *alongside* the wave-1 fan-out.
         for a, _l, _i in _AGENT_META:
             if a in (AgentName.supervisor, AgentName.verifier, AgentName.exporter):
                 continue
             await self._handoff(emit, AgentName.supervisor, a, "dispatch")
 
-        # --- WAVE 1: specialists fan out in parallel ---------------------- #
-        wave1 = [MapperAgent(), BugHunterAgent(), VulnAgent(), DebtAgent(),
-                 UXAgent(detection, capture_task)]
+        supervisor = SupervisorAgent()
+        wave1 = [MapperAgent(), BugHunterAgent(), VulnAgent(), DebtAgent()]
         t_agents = time.perf_counter()
-        results: list[AgentResult] = await _gather(wave1, ctx, self.client, emit)
+        wave1_plus = await _gather([supervisor, *wave1], ctx, self.client, emit)
+        sup_result = wave1_plus[0]
+        results: list[AgentResult] = wave1_plus[1:]
         wave1_ms = (time.perf_counter() - t_agents) * 1000.0
         by_agent = {r.agent: r for r in results}
 
@@ -199,15 +209,6 @@ class Orchestrator:
         # Apply the Verifier's verdicts: drop false positives, downgrade over-rated.
         findings = _apply_verdicts(findings, verify_result)
         await self._handoff(emit, AgentName.verifier, AgentName.exporter, "verified")
-
-        # Interface / UI report from the UX agent.
-        ux_result = by_agent.get(AgentName.ux)
-        ui_report: InterfaceReport = (
-            ux_result.extra.get("interface") if ux_result and ux_result.extra else None
-        ) or InterfaceReport()
-        if not capture_task.done():
-            capture_task.cancel()
-        await emit(WSEvent(type="ui", data=ui_report.model_dump(mode="json"), ts=time.time()))
 
         # Graph enrichment from mapper.
         mapper = by_agent.get(AgentName.mapper)
@@ -252,6 +253,28 @@ class Orchestrator:
             pace = await _aio.wait_for(_aio.shield(pace_task), timeout=1.5)
         except Exception:  # noqa: BLE001
             pace = None  # leave it running in the background; do not block completion
+
+        # Fold in the decoupled UX task. It overlapped the entire swarm and emits
+        # its own live `ui` event, so this only collects the finished result for
+        # the final report — bounded so a slow cold `npm install` can never hold
+        # completion hostage.
+        ux_result = None
+        try:
+            ux_result = await _aio.wait_for(_aio.shield(ux_task), timeout=25.0)
+        except Exception:  # noqa: BLE001 — timeout or agent error: degrade gracefully
+            if not ux_task.done():
+                ux_task.cancel()
+        if not capture_task.done():
+            capture_task.cancel()
+        ui_report: InterfaceReport = (
+            ux_result.extra.get("interface") if ux_result and ux_result.extra else None
+        ) or InterfaceReport(
+            has_interface=detection.has_interface, framework=detection.framework,
+            capture_method="none", notes="Interface capture didn't finish in time.",
+        )
+        if ux_result:
+            results.append(ux_result)
+            by_agent[AgentName.ux] = ux_result
 
         all_results = [sup_result] + results + [exp_result]
         statuses = _agent_statuses(all_results)

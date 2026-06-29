@@ -27,7 +27,6 @@ import re
 import shutil
 import signal
 import threading
-import time
 from dataclasses import dataclass, field
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from typing import Awaitable, Callable
@@ -71,10 +70,6 @@ class CaptureResult:
     method: str = "none"          # "live" | "repo-image" | "none"
     served_url: str | None = None
     notes: str = ""
-    # The VIDEO modality — keyframes from a scripted interaction (live only).
-    frames: list[str] = field(default_factory=list)
-    script: list[str] = field(default_factory=list)
-    record_ms: float = 0.0
 
 
 async def _noop_progress(_: str) -> None:  # pragma: no cover
@@ -138,12 +133,10 @@ async def _capture_live(
         await progress("Serving the static site in a headless browser…")
         server, base_url = _serve_static(detection.static_dir)
         try:
-            shots, rec = await _shoot(async_playwright, base_url, detection.routes,
-                                      goto_timeout=12000, record=True)
+            shots = await _shoot(async_playwright, base_url, detection.routes, goto_timeout=12000)
             if not shots:
                 return CaptureResult(notes="The static site rendered no visible content.")
             return CaptureResult(shots=shots, method="live", served_url=base_url,
-                                 frames=rec[0], script=rec[1], record_ms=rec[2],
                                  notes="Rendered the static site in headless Chromium.")
         finally:
             with contextlib.suppress(Exception):
@@ -218,14 +211,12 @@ async def _capture_dev_server(
         if not await _wait_for_port(printed_host, port, timeout=14.0):
             return CaptureResult(notes=f"Dev server URL {url} never became reachable.")
 
-        await progress("Screenshotting + recording the running app…")
+        await progress("Screenshotting the running app…")
         await asyncio.sleep(1.5)  # let the first render / on-demand compile settle
-        shots, rec = await _shoot(async_playwright, url, detection.routes,
-                                  goto_timeout=25000, record=True)
+        shots = await _shoot(async_playwright, url, detection.routes, goto_timeout=25000)
         if not shots:
             return CaptureResult(notes="The dev server rendered no visible content.")
         return CaptureResult(shots=shots, method="live", served_url=url,
-                             frames=rec[0], script=rec[1], record_ms=rec[2],
                              notes=f"Ran `{' '.join(run_cmd)}` and rendered the live app.")
     finally:
         _terminate_tree(server)
@@ -275,120 +266,148 @@ def _terminate_tree(proc) -> None:
         proc.terminate()
 
 
+# Injected into the page to drive every JS-driven animation to a stable frame.
+# Playwright's `animations="disabled"` and our CSS override only settle CSS
+# animations/transitions; the dominant animation engines on modern sites are
+# JS-driven (framer-motion, GSAP, Web Animations API) and are *not* covered by
+# our CSS override. Left running, they make a still screenshot land mid-fade /
+# mid-transform — content half-visible, text blurred — which the vision model
+# then critiques as if it were a design defect. We settle them best-effort:
+#   1. Web Animations API — finite animations (framer-motion `whileInView`
+#      reveals, most enter transitions) are fast-forwarded to their END state so
+#      revealed content is fully shown; infinite/looping ones are paused so they
+#      stop blurring the frame. This also covers framer-motion's loop, which
+#      schedules through the WAAPI for opacity/transform.
+#   2. media — <video> is paused, removing the most common moving element.
+# (We deliberately do NOT stub requestAnimationFrame globally: canvas apps that
+# clear-and-redraw each frame would freeze on a blank frame, making the capture
+# worse, not better.)
+_FREEZE_ANIMATIONS_JS = """() => {
+    try {
+        const anims = (document.getAnimations && document.getAnimations()) || [];
+        for (const a of anims) {
+            try {
+                const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
+                if (t && t.iterations === Infinity) { a.pause(); }
+                else { a.finish(); }
+            } catch (e) { try { a.pause(); } catch (_) {} }
+        }
+    } catch (e) {}
+    try {
+        for (const v of Array.from(document.querySelectorAll('video'))) {
+            try { v.pause(); v.autoplay = false; } catch (e) {}
+        }
+    } catch (e) {}
+}"""
+
+
+async def _freeze_animations(page) -> None:
+    """Drive every JS-driven animation on the page to a stable frame. Best-effort."""
+    with contextlib.suppress(Exception):
+        await page.evaluate(_FREEZE_ANIMATIONS_JS)
+
+
+async def _settle_page(page) -> None:
+    """Coax a page into a fully-painted, *motionless* state before a screenshot.
+
+    Modern sites reveal content on scroll (IntersectionObserver / framer-motion
+    ``whileInView``), lazy-load images, and animate with JS engines that a
+    ``full_page`` screenshot would otherwise catch mid-motion. We fix that by:
+    freezing CSS animations/transitions, waiting for fonts, stepping through the
+    whole page to trigger every reveal + lazy image, forcing images to load
+    eagerly and awaiting them, settling all JS-driven animations to a stable
+    frame, then scrolling back to the top. Every step is best-effort and never
+    raises.
+    """
+    with contextlib.suppress(Exception):
+        await page.add_style_tag(content=(
+            "*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;"
+            "transition-duration:0s!important;transition-delay:0s!important;}"
+            "html{scroll-behavior:auto!important;}"
+        ))
+    with contextlib.suppress(Exception):
+        await page.evaluate("async () => { if (document.fonts && document.fonts.ready) { await document.fonts.ready; } }")
+    # Step through the full height so reveal-on-scroll + lazy content all fire.
+    with contextlib.suppress(Exception):
+        await page.evaluate(
+            """async () => {
+                const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+                const height = () => (document.body ? document.body.scrollHeight : 0);
+                const step = Math.max(320, Math.floor(window.innerHeight * 0.85));
+                for (let y = 0; y < height(); y += step) { window.scrollTo(0, y); await sleep(50); }
+                window.scrollTo(0, height()); await sleep(90);
+                window.scrollTo(0, 0); await sleep(90);
+            }"""
+        )
+    # Force lazy <img> to load now, then wait for them to finish decoding.
+    with contextlib.suppress(Exception):
+        await page.evaluate(
+            """async () => {
+                const imgs = Array.from(document.images || []);
+                imgs.forEach((i) => { try { i.loading = 'eager'; i.decoding = 'sync'; } catch (e) {} });
+                await Promise.all(imgs.map((i) => i.complete ? Promise.resolve() :
+                    new Promise((r) => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }); })));
+            }"""
+        )
+    # Settle JS-driven animations now that scroll has triggered every reveal, so
+    # finite enter animations land on their END state and loops stop moving.
+    await _freeze_animations(page)
+    with contextlib.suppress(Exception):
+        await page.wait_for_timeout(250)
+    # A second pass catches anything the first pass kicked off (chained reveals).
+    await _freeze_animations(page)
+    with contextlib.suppress(Exception):
+        await page.wait_for_timeout(180)
+
+
 async def _shoot(
-    async_playwright, base_url: str, routes: list[str], *, goto_timeout: int, record: bool = False,
-) -> tuple[list[CapturedShot], tuple[list[str], list[str], float]]:
-    shots: list[CapturedShot] = []
-    rec: tuple[list[str], list[str], float] = ([], [], 0.0)
+    async_playwright, base_url: str, routes: list[str], *, goto_timeout: int,
+) -> list[CapturedShot]:
+    """Capture a single full-page desktop screenshot of the primary route.
+
+    Desktop-only and one route by design: the UX agent makes exactly one vision
+    call over this frame, so capture stays fast and never holds the swarm back.
+    """
     routes = routes or ["/"]
+    route = routes[0]
+    _vlabel, vkey, w, h = _VIEWPORTS[0]  # Desktop
+    url = base_url.rstrip("/") + "/" + route.lstrip("/")
+    route_label = "Home" if route in ("/", "") else route.strip("/").replace("/", " · ")
+    shots: list[CapturedShot] = []
     async with async_playwright() as p:
         browser = await p.chromium.launch(args=["--no-sandbox"])
         try:
-            for route in routes[:2]:
-                url = base_url.rstrip("/") + "/" + route.lstrip("/")
-                route_label = "Home" if route in ("/", "") else route.strip("/").replace("/", " · ")
-                for vlabel, vkey, w, h in _VIEWPORTS:
-                    page = await browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
-                    try:
-                        with contextlib.suppress(Exception):
-                            await page.goto(url, wait_until="domcontentloaded", timeout=goto_timeout)
-                        # wait until the app actually paints something (SPAs render after load)
-                        with contextlib.suppress(Exception):
-                            await page.wait_for_function(
-                                "document.body && document.body.innerText.trim().length > 4",
-                                timeout=7000,
-                            )
-                        await page.wait_for_timeout(700)
-                        png = await page.screenshot(full_page=True, type="png", animations="disabled")
-                        if _looks_blank(png):
-                            continue
-                        b64 = base64.b64encode(png).decode()
-                        shots.append(CapturedShot(
-                            id=f"shot-{vkey}-{len(shots)}",
-                            label=f"{route_label} · {vlabel}",
-                            route=route, viewport=vkey, width=w, height=h,
-                            data_uri=f"data:image/png;base64,{b64}",
-                        ))
-                    finally:
-                        with contextlib.suppress(Exception):
-                            await page.close()
-            # Record a scripted interaction on the home route (the video modality).
-            if record:
+            page = await browser.new_page(
+                viewport={"width": w, "height": h}, device_scale_factor=1, reduced_motion="reduce",
+            )
+            try:
                 with contextlib.suppress(Exception):
-                    rec = await _record(browser, base_url, routes[0], goto_timeout=goto_timeout)
+                    await page.goto(url, wait_until="domcontentloaded", timeout=goto_timeout)
+                # wait until the app actually paints something (SPAs render after load)
+                with contextlib.suppress(Exception):
+                    await page.wait_for_function(
+                        "document.body && document.body.innerText.trim().length > 4",
+                        timeout=7000,
+                    )
+                # Scroll the whole page so reveal-on-scroll + lazy content all
+                # fire and animations settle, then take one full-page shot.
+                await _settle_page(page)
+                png = await page.screenshot(full_page=True, type="png", animations="disabled")
+                if not _looks_blank(png):
+                    b64 = base64.b64encode(png).decode()
+                    shots.append(CapturedShot(
+                        id=f"shot-{vkey}-0",
+                        label=f"{route_label} · Desktop",
+                        route=route, viewport=vkey, width=w, height=h,
+                        data_uri=f"data:image/png;base64,{b64}",
+                    ))
+            finally:
+                with contextlib.suppress(Exception):
+                    await page.close()
         finally:
             with contextlib.suppress(Exception):
                 await browser.close()
-    return shots, rec
-
-
-async def _record(
-    browser, base_url: str, route: str, *, goto_timeout: int, max_frames: int = 7,
-) -> tuple[list[str], list[str], float]:
-    """Drive a short scripted interaction and capture keyframes — sent to Gemma 4
-    as a multi-image sequence for a temporal critique. Best-effort; never raises."""
-    frames: list[str] = []
-    script: list[str] = []
-    url = base_url.rstrip("/") + "/" + route.lstrip("/")
-    page = await browser.new_page(viewport={"width": 1280, "height": 800}, device_scale_factor=1)
-    t0 = time.perf_counter()
-
-    async def grab(label: str) -> None:
-        if len(frames) >= max_frames:
-            return
-        try:
-            png = await page.screenshot(type="jpeg", quality=58, full_page=False)
-        except Exception:  # noqa: BLE001
-            return
-        if png and len(png) > 1500:
-            frames.append("data:image/jpeg;base64," + base64.b64encode(png).decode())
-            script.append(label)
-
-    try:
-        with contextlib.suppress(Exception):
-            await page.goto(url, wait_until="domcontentloaded", timeout=goto_timeout)
-        with contextlib.suppress(Exception):
-            await page.wait_for_function(
-                "document.body && document.body.innerText.trim().length > 4", timeout=7000)
-        await page.wait_for_timeout(500)
-        await grab("load")
-        for frac, label in ((0.28, "scroll 28%"), (0.6, "scroll 60%"), (1.0, "scroll to end")):
-            with contextlib.suppress(Exception):
-                await page.evaluate(
-                    f"window.scrollTo(0, {frac} * (document.body.scrollHeight - window.innerHeight))")
-            await page.wait_for_timeout(380)
-            await grab(label)
-        with contextlib.suppress(Exception):
-            await page.evaluate("window.scrollTo(0, 0)")
-        await page.wait_for_timeout(250)
-        # Try to open a nav/menu to exercise an interaction state.
-        opened = False
-        for sel in ("button[aria-label*='menu' i]", "button[aria-label*='nav' i]",
-                    ".hamburger", "nav button", "header button"):
-            try:
-                el = await page.query_selector(sel)
-                if el:
-                    await el.click(timeout=1000)
-                    opened = True
-                    break
-            except Exception:  # noqa: BLE001
-                continue
-        if opened:
-            await page.wait_for_timeout(320)
-            await grab("open menu")
-        else:
-            try:
-                el = await page.query_selector("a, button")
-                if el:
-                    await el.hover(timeout=1000)
-                    await page.wait_for_timeout(220)
-                    await grab("hover CTA")
-            except Exception:  # noqa: BLE001
-                pass
-    finally:
-        with contextlib.suppress(Exception):
-            await page.close()
-    return frames, script, (time.perf_counter() - t0) * 1000.0
+    return shots
 
 
 def _looks_blank(png: bytes) -> bool:
