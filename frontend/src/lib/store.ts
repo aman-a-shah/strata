@@ -95,6 +95,23 @@ const blankAgent = (agent: string, label: string, icon: string): AgentStatus => 
   duration_ms: 0,
 });
 
+// The full swarm roster (label + icon mirror the backend's _AGENT_META). Seeded
+// the instant "Analyze" is clicked so the orchestration map shows every agent
+// (queued) immediately — instead of an empty map while the repo is fetched and
+// parsed, which can take tens of seconds for a large repo.
+const ROSTER: [string, string, string][] = [
+  ["supervisor", "Supervisor", "compass"],
+  ["mapper", "MapperAgent", "map"],
+  ["bughunter", "BugHunter", "bug"],
+  ["vuln", "VulnAgent", "shield"],
+  ["debt", "DebtAgent", "layers"],
+  ["ux", "UXAgent", "monitor"],
+  ["refactor", "RefactorAgent", "scissors"],
+  ["verifier", "Verifier", "shield-check"],
+  ["exporter", "ContextExporter", "package"],
+];
+const initialAgents = (): AgentStatus[] => ROSTER.map(([a, l, i]) => blankAgent(a, l, i));
+
 export const useStore = create<StoreState>((set, get) => ({
   phase: "idle",
   engine: null,
@@ -169,7 +186,7 @@ export const useStore = create<StoreState>((set, get) => ({
     set({
       phase: "connecting",
       meta: null,
-      agents: [],
+      agents: initialAgents(),
       findings: [],
       refactors: [],
       graph: null,

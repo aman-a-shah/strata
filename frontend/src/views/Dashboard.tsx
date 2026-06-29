@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
   Bug,
+  Check,
+  ChevronDown,
   GitBranch,
   LayoutGrid,
   Layers,
@@ -16,13 +18,14 @@ import {
   Zap,
 } from "lucide-react";
 import { useStore } from "../lib/store";
+import { agentIcon } from "../lib/icons";
+import type { AgentStatus } from "../lib/types";
 import { useElapsed } from "../lib/hooks";
 import { Logo, Spinner } from "../components/primitives";
 import { EngineBadge } from "./Landing";
 import GitHubAuth from "../components/GitHubAuth";
 import AgentSwarm from "../components/AgentSwarm";
 import SwarmPanel from "../components/SwarmPanel";
-import RaceView from "../components/RaceView";
 import FixView from "../components/FixView";
 import SpeedHUD from "../components/SpeedHUD";
 import OverviewPanel from "../components/OverviewPanel";
@@ -34,7 +37,6 @@ import ExportPanel from "../components/ExportPanel";
 import { fmtMs, fmtTps, gradeColorSoft } from "../lib/format";
 
 const TABS = [
-  { id: "swarm", label: "Swarm", icon: Network },
   { id: "overview", label: "Overview", icon: LayoutGrid },
   { id: "architecture", label: "Architecture", icon: GitBranch },
   { id: "security", label: "Security", icon: Shield },
@@ -42,7 +44,6 @@ const TABS = [
   { id: "debt", label: "Tech Debt", icon: Layers },
   { id: "fix", label: "Fix", icon: Wand2 },
   { id: "interface", label: "Vision", icon: Monitor },
-  { id: "race", label: "Speed Race", icon: Zap },
   { id: "export", label: "Export", icon: Package },
 ];
 
@@ -100,7 +101,8 @@ export default function Dashboard({ engine }: { engine: { engine: string; model:
 
 function AnalysisWorkspace() {
   const store = useStore();
-  const [tab, setTab] = useState("swarm");
+  const [tab, setTab] = useState("overview");
+  const [swarmOpen, setSwarmOpen] = useState(false);
   const elapsed = useElapsed();
 
   // Land at the top whenever a run begins — the dashboard otherwise inherits the
@@ -116,7 +118,6 @@ function AnalysisWorkspace() {
   const bugs = findings.filter((f) => f.agent === "bughunter" || (f.tags.includes("bug") && f.agent !== "vuln"));
 
   const counts: Record<string, number> = {
-    swarm: agents.length,
     overview: 0,
     architecture: graph?.nodes.length ?? 0,
     security: security.length,
@@ -124,7 +125,6 @@ function AnalysisWorkspace() {
     debt: store.debt.length,
     fix: store.fixResult ? store.fixResult.verified : 0,
     interface: ui?.has_interface ? ui.finding_count : 0,
-    race: 0,
     export: 0,
   };
 
@@ -179,15 +179,32 @@ function AnalysisWorkspace() {
         )}
       </motion.div>
 
-      {/* agent strip */}
+      {/* agent strip — collapsible to make room for the active tab */}
       <div className="mb-7">
         <div className="flex items-center justify-between mb-2.5">
-          <div className="eyebrow">The swarm</div>
+          <button
+            onClick={() => setSwarmOpen((o) => !o)}
+            className="group flex items-center gap-1.5 text-fg-tertiary hover:text-fg-secondary transition-colors"
+            title={swarmOpen ? "Collapse the swarm" : "Expand the swarm"}
+          >
+            <ChevronDown size={13} className={`transition-transform ${swarmOpen ? "" : "-rotate-90"}`} />
+            <span className="eyebrow">The swarm</span>
+          </button>
           <span className="text-[11.5px] text-fg-tertiary">
-            {done ? "click an agent to inspect" : "streaming in parallel"}
+            {swarmOpen ? (done ? "click an agent to inspect" : "streaming in parallel") : `${agents.filter((a) => a.state === "done").length}/${agents.length} complete · click to expand`}
           </span>
         </div>
-        <AgentSwarm agents={agents} compact expandable />
+        <AnimatePresence initial={false} mode="wait">
+          {swarmOpen ? (
+            <motion.div key="full" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+              <AgentSwarm agents={agents} compact expandable />
+            </motion.div>
+          ) : (
+            <motion.div key="condensed" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+              <CondensedSwarm agents={agents} onExpand={() => setSwarmOpen(true)} />
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* tabs */}
@@ -223,31 +240,41 @@ function AnalysisWorkspace() {
             )
           ) : (
             <div className="sheet px-5 md:px-8 pt-6 md:pt-7 pb-28 min-h-[720px]">
-              {tab === "swarm" && (
-                <SwarmPanel
-                  agents={agents}
-                  handoffs={store.handoffs}
-                  plan={store.plan}
-                  messages={store.messages}
-                  verify={store.verify}
-                  speed={speed}
-                  pace={store.pace}
-                  isLive={isLive}
-                />
-              )}
-              {tab === "race" && <RaceView />}
               {tab === "overview" && (
-                <OverviewPanel
-                  health={health}
-                  speed={speed}
-                  meta={meta}
-                  graph={graph}
-                  findings={findings}
-                  agents={agents}
-                  context={context}
-                  elapsed={elapsed}
-                  onJump={jump}
-                />
+                <>
+                  <OverviewPanel
+                    health={health}
+                    speed={speed}
+                    pace={store.pace}
+                    meta={meta}
+                    graph={graph}
+                    findings={findings}
+                    agents={agents}
+                    handoffs={store.handoffs}
+                    isLive={isLive}
+                    context={context}
+                    elapsed={elapsed}
+                    startedAt={store.startedAt}
+                    finishedAt={store.finishedAt}
+                    onJump={jump}
+                  />
+                  <div className="border-t border-line-subtle mt-9 pt-7">
+                    <div className="eyebrow mb-4 flex items-center gap-2">
+                      <Network size={13} className="text-fg-secondary" /> Coordination
+                    </div>
+                    <SwarmPanel
+                      agents={agents}
+                      handoffs={store.handoffs}
+                      plan={store.plan}
+                      messages={store.messages}
+                      verify={store.verify}
+                      speed={speed}
+                      pace={store.pace}
+                      isLive={isLive}
+                      showGraph={false}
+                    />
+                  </div>
+                </>
               )}
               {tab === "security" && (
                 <FindingsPanel
@@ -281,6 +308,41 @@ function AnalysisWorkspace() {
           )}
         </motion.div>
       </AnimatePresence>
+    </div>
+  );
+}
+
+/** One-line agent strip shown when "The swarm" is collapsed. */
+function CondensedSwarm({ agents, onExpand }: { agents: AgentStatus[]; onExpand: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {agents.map((a) => {
+        const Icon = agentIcon(a.icon);
+        const done = a.state === "done";
+        const running = a.state === "running" || a.state === "streaming";
+        const error = a.state === "error";
+        const color = error ? "#E5484D" : done ? "#30A46C" : running ? "#E6E6EA" : "#56565C";
+        return (
+          <button
+            key={a.agent}
+            onClick={onExpand}
+            title={`${a.label} · ${a.state}`}
+            className="flex items-center gap-1.5 rounded-pill bg-ink-card/50 hover:bg-ink-card px-2.5 py-1 transition-colors"
+          >
+            <Icon size={12} strokeWidth={0.83} style={{ color }} />
+            <span className="text-[11px] text-fg-secondary">{a.label}</span>
+            {done ? (
+              <Check size={11} className="text-ok" />
+            ) : running ? (
+              <Loader2 size={10} className="animate-spin text-fg-tertiary" />
+            ) : error ? (
+              <span className="w-1.5 h-1.5 rounded-full bg-sev-critical" />
+            ) : (
+              <span className="w-1.5 h-1.5 rounded-full bg-fg-faint" />
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 }
